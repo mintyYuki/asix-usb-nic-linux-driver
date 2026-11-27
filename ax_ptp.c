@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0
+	// SPDX-License-Identifier: GPL-2.0
 /*******************************************************************************
  *     Copyright (c) 2022    ASIX Electronic Corporation    All rights reserved.
  *
@@ -675,9 +675,9 @@ int ax88179a_ptp_init(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
-	axdev->netdev->features &= ~(NETIF_F_SG | NETIF_F_TSO);
-	axdev->netdev->hw_features &= ~(NETIF_F_SG | NETIF_F_TSO);
-	axdev->netdev->vlan_features &= ~(NETIF_F_SG | NETIF_F_TSO);
+	// axdev->netdev->features &= ~(NETIF_F_SG | NETIF_F_TSO);
+	// axdev->netdev->hw_features &= ~(NETIF_F_SG | NETIF_F_TSO);
+	// axdev->netdev->vlan_features &= ~(NETIF_F_SG | NETIF_F_TSO);
 
 	return 0;
 }
@@ -1666,7 +1666,7 @@ void ax_ptp_unregister(struct ax_device *axdev)
 int ax_ptp_register(struct ax_device *axdev)
 {
 	struct ax_ptp_cfg *ptp_cfg;
-	int ret;
+	int ret = -ENOMEM;
 
 	ptp_cfg = kzalloc(sizeof(struct ax_ptp_cfg), GFP_KERNEL);
 	if (!ptp_cfg)

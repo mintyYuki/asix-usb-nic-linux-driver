@@ -117,7 +117,7 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 #define AX88179_BUF_TX_SIZE				(81 * KB_SIZE)
 #endif
 #define AX88772_BUF_TX_SIZE				(24 * KB_SIZE)
-#define TX_CASECADES_SIZE				(16 * KB_SIZE)
+#define TX_CASECADES_SIZE				(64 * KB_SIZE)
 #define INTBUFSIZE						8
 #define TX_ALIGN						4
 #define RX_ALIGN						8
@@ -546,8 +546,6 @@ struct ax_device {
 	struct pkt_buff *pb;
 #endif
 	struct urb 					*intr_urb;
-	struct tx_desc 				tx_list[AX_TX_MAX_QUEUE_SIZE][32];
-	struct rx_desc 				rx_list[32];
 	struct list_head 			rx_done, tx_free[AX_TX_MAX_QUEUE_SIZE];
 	struct sk_buff_head 		tx_queue[AX_TX_MAX_QUEUE_SIZE];
 	struct sk_buff_head 		rx_queue;
@@ -600,6 +598,11 @@ struct ax_device {
 	int							autodetach;
 
 	struct ax_bulkin_setting 	bin_setting;
+	bool				adaptive_rx;
+	struct delayed_work		adaptive_rx_work;
+	u64				last_rx_packets;
+	u64				last_rx_bytes;
+	u8				adaptive_down_cnt;
 	bool 						tx_header_cksum;
 	unsigned char 				chip_version;
 	unsigned char 				sub_version;
@@ -631,6 +634,8 @@ struct ax_device {
 	struct delayed_work 		int_polling_work;
 #endif
 	unsigned 					autosuspend_is_supported : 1;
+	struct tx_desc 				tx_list[AX_TX_MAX_QUEUE_SIZE][32];
+	struct rx_desc 				rx_list[32];
 };
 
 struct driver_info {

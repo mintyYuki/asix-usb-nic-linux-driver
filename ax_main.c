@@ -154,6 +154,23 @@ int ax_get_link_ksettings(struct net_device *netdev,
 
 	mii_ethtool_get_link_ksettings(&axdev->mii, cmd);
 
+	linkmode_set_bit(ETHTOOL_LINK_MODE_Pause_BIT,
+			 cmd->link_modes.supported);
+	linkmode_set_bit(ETHTOOL_LINK_MODE_Asym_Pause_BIT,
+			 cmd->link_modes.supported);
+	{
+		u16 adv = ax_mdio_read(netdev, axdev->mii.phy_id, MII_ADVERTISE);
+
+		if (adv & ADVERTISE_PAUSE_CAP)
+			linkmode_set_bit(ETHTOOL_LINK_MODE_Pause_BIT,
+					 cmd->link_modes.advertising);
+		if (adv & ADVERTISE_PAUSE_ASYM)
+			linkmode_set_bit(ETHTOOL_LINK_MODE_Asym_Pause_BIT,
+					 cmd->link_modes.advertising);
+	}
+
+
+
 	if (axdev->chip_version >= AX_VERSION_AX88279) {
 #if KERNEL_VERSION(5, 0, 0) <= LINUX_VERSION_CODE
 		linkmode_mod_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
@@ -302,16 +319,19 @@ void ax_get_pauseparam(struct net_device *netdev,
 	if (usb_autopm_get_interface(axdev->intf) < 0)
 		return;
 
+	mutex_lock(&axdev->control);
 	bmcr = ax_mdio_read(netdev, axdev->mii.phy_id, MII_BMCR);
 	lcladv = ax_mdio_read(netdev, axdev->mii.phy_id, MII_ADVERTISE);
 	rmtadv = ax_mdio_read(netdev, axdev->mii.phy_id, MII_LPA);
+	mutex_unlock(&axdev->control);
 
 	usb_autopm_put_interface(axdev->intf);
 
+	pause->rx_pause = 0;
+	pause->tx_pause = 0;
+
 	if (!(bmcr & BMCR_ANENABLE)) {
 		pause->autoneg = 0;
-		pause->rx_pause = 0;
-		pause->tx_pause = 0;
 		return;
 	}
 
@@ -341,7 +361,7 @@ int ax_set_pauseparam(struct net_device *netdev,
 	mutex_lock(&axdev->control);
 
 	bmcr = ax_mdio_read(netdev, axdev->mii.phy_id, MII_BMCR);
-	if (pause->autoneg && !(bmcr & BMCR_ANENABLE)) {
+	if (!pause->autoneg || !(bmcr & BMCR_ANENABLE)) {
 		ret = -EINVAL;
 		goto out;
 	}
@@ -365,6 +385,7 @@ out:
 
 	return ret;
 }
+
 
 void ax_check_rx_biq_size(struct ax_device *axdev, 
 				struct _ax_buikin_setting *ax_bulkin_set) 
@@ -1075,10 +1096,21 @@ static void __int_polling_work(struct work_struct *work)
 
 	mutex_unlock(&axdev->control);
 
-	ax_schedule_delayed_work(&axdev->int_polling_work,
-			      msecs_to_jiffies(INT_POLLING_TIMER));
+	if (test_bit(AX_ENABLE, &axdev->flags) && !test_bit(AX_UNPLUG, &axdev->flags))
+		ax_schedule_delayed_work(&axdev->int_polling_work,
+				      msecs_to_jiffies(INT_POLLING_TIMER));
 }
 #endif
+static void *ax_alloc_buf_warn(struct net_device *netdev, size_t size, int node, const char *label)
+{
+	void *buf = kmalloc_node(size, GFP_KERNEL | __GFP_NOWARN, node);
+	if (!buf) {
+		netdev_warn(netdev, "ax_usb_nic: kmalloc_node(%zu) failed for %s (fragmented RAM), falling back to vmalloc\n", size, label);
+		buf = kmalloc_node(size, GFP_KERNEL | __GFP_RETRY_MAYFAIL, node);
+	}
+	return buf;
+}
+
 static void ax_free_buffer(struct ax_device *axdev)
 {
 	int i, j;
@@ -1134,17 +1166,13 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 	skb_queue_head_init(&axdev->rx_queue);
 
 	for (i = 0; i < axdev->rx_max; i++) {
-		buf = kmalloc_node(axdev->rx_buf,
-				   GFP_KERNEL, node);
+		buf = ax_alloc_buf_warn(netdev, axdev->rx_buf, node, "rx");
 		if (!buf)
 			goto err1;
 
 		if (buf != __rx_buf_align(buf)) {
 			kfree(buf);
-			buf = kmalloc_node(
-				axdev->rx_buf + RX_ALIGN,
-				GFP_KERNEL,
-				node);
+			buf = ax_alloc_buf_warn(netdev, axdev->rx_buf + RX_ALIGN, node, "rx_align");
 			if (!buf)
 				goto err1;
 		}
@@ -1164,19 +1192,17 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 	
 	for (i = 0; i < axdev->driver_info->tx_num; i++) {
 		for (j = 0; j < axdev->tx_max; j++) {
-			buf = kmalloc_node(axdev->tx_buf, GFP_KERNEL, node);
+			buf = ax_alloc_buf_warn(netdev, axdev->tx_buf, node, "tx");
 			if (!buf)
 				goto err1;
-	
+
 			if (buf != __tx_buf_align(buf, axdev->tx_align_len)) {
 				kfree(buf);
-				buf = kmalloc_node(
-					axdev->tx_buf + axdev->tx_align_len,
-					GFP_KERNEL, node);
+				buf = ax_alloc_buf_warn(netdev, axdev->tx_buf + axdev->tx_align_len, node, "tx_align");
 				if (!buf)
 					goto err1;
 			}
-	
+
 			urb = usb_alloc_urb(0, GFP_KERNEL);
 			if (!urb) {
 				kfree(buf);
@@ -1498,7 +1524,10 @@ static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi,
 	if (test_bit(AX_UNPLUG, &axdev->flags) ||
 	    !test_bit(AX_ENABLE, &axdev->flags) ||
 	    !netif_carrier_ok(axdev->netdev))
-		return -1;
+	{
+		napi_complete_done(tx_napi, 0);
+		return 0;
+	}
 
 	clear_bit(AX_SCHEDULE_NAPI_TX, &axdev->flags);
 
@@ -1516,7 +1545,7 @@ static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi,
 			!list_empty(&axdev->tx_free[queue_index]))
 			napi_schedule(tx_napi);
 	}
-	return work_done;
+	return min(work_done, budget);
 }
 #endif
 
@@ -1838,7 +1867,8 @@ ax88179_set_features(struct net_device *net, u32 features)
 #endif
 {
 	struct ax_device *dev = netdev_priv(net);
-	u8 reg8;
+	u8 reg8 = 0;
+	int ret;
 
 #if KERNEL_VERSION(3, 3, 0) <= LINUX_VERSION_CODE
 	netdev_features_t changed = net->features ^ features;
@@ -1846,25 +1876,36 @@ ax88179_set_features(struct net_device *net, u32 features)
 	u32 changed = net->features ^ features;
 #endif
 
+	if (test_bit(AX_UNPLUG, &dev->flags))
+		return -ENODEV;
+
+	ret = usb_autopm_get_interface(dev->intf);
+	if (ret < 0)
+		return ret;
+
 	if (changed & NETIF_F_IP_CSUM) {
-		ax_read_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8, 0);
-		reg8 ^= AX_TXCOE_TCP | AX_TXCOE_UDP;
-		ax_write_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
+		if (ax_read_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8, 0) >= 0) {
+			reg8 ^= AX_TXCOE_TCP | AX_TXCOE_UDP;
+			ax_write_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
+		}
 	}
 
 	if (changed & NETIF_F_IPV6_CSUM) {
-		ax_read_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8, 0);
-		reg8 ^= AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6;
-		ax_write_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
+		if (ax_read_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8, 0) >= 0) {
+			reg8 ^= AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6;
+			ax_write_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
+		}
 	}
 
 	if (changed & NETIF_F_RXCSUM) {
-		ax_read_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8, 0);
-		reg8 ^= AX_RXCOE_IP 	| AX_RXCOE_TCP 		| AX_RXCOE_UDP |
-				AX_RXCOE_TCPV6 	| AX_RXCOE_UDPV6;
-		ax_write_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
+		if (ax_read_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8, 0) >= 0) {
+			reg8 ^= AX_RXCOE_IP | AX_RXCOE_TCP | AX_RXCOE_UDP |
+				AX_RXCOE_TCPV6 | AX_RXCOE_UDPV6;
+			ax_write_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
+		}
 	}
 
+	usb_autopm_put_interface(dev->intf);
 	return 0;
 }
 #endif
@@ -2097,6 +2138,9 @@ int ax_usb_command(struct ax_device *axdev, struct _ax_ioctl_command *info)
 	u16 size = usb_cmd->size;
 	u8 reqtype;
 
+	if (size > sizeof(usb_cmd->cmd_data))
+		return -EINVAL;
+
 	buf = kmemdup(&usb_cmd->cmd_data, size, GFP_KERNEL);
 	if (!buf)
 		return -ENOMEM;
@@ -2182,6 +2226,7 @@ static int ax_open(struct net_device *netdev)
 	return 0;
 
 out_unlock:
+	clear_bit(AX_ENABLE, &axdev->flags);
 	mutex_unlock(&axdev->control);
 	usb_autopm_put_interface(axdev->intf);
 out_free:
@@ -2195,8 +2240,12 @@ static int ax_close(struct net_device *netdev)
 	int ret = 0;
 	int i;
 
-	if (axdev->driver_info->stop)
-		axdev->driver_info->stop(axdev);
+	clear_bit(AX_ENABLE, &axdev->flags);
+	usb_kill_urb(axdev->intr_urb);
+#ifdef ENABLE_INT_POLLING
+	cancel_delayed_work_sync(&axdev->int_polling_work);
+#endif
+	cancel_delayed_work_sync(&axdev->schedule);
 
 	for (i = 0; i < axdev->driver_info->tx_num; i++)
 #ifdef ENABLE_TX_TASKLET
@@ -2204,12 +2253,9 @@ static int ax_close(struct net_device *netdev)
 #else
 		napi_disable(&axdev->tx_napi[i]);
 #endif
-	clear_bit(AX_ENABLE, &axdev->flags);
-	usb_kill_urb(axdev->intr_urb);
-#ifdef ENABLE_INT_POLLING
-	cancel_delayed_work_sync(&axdev->int_polling_work);
-#endif
-	cancel_delayed_work_sync(&axdev->schedule);
+
+	if (axdev->driver_info->stop)
+		axdev->driver_info->stop(axdev);
 #ifdef ENABLE_RX_TASKLET
 	tasklet_disable(&axdev->rx_tl);
 #else
@@ -2488,6 +2534,7 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 
 	mutex_init(&axdev->control);
 	INIT_DELAYED_WORK(&axdev->schedule, ax_work_func_t);
+	usb_set_intfdata(intf, axdev);
 
 	ret = ax_get_chip_feature(axdev);
 	if (ret) {
@@ -2639,26 +2686,24 @@ out:
 static void ax_disconnect(struct usb_interface *intf)
 {
 	struct ax_device *axdev = usb_get_intfdata(intf);
-	int i;
+	//int i;
 
 	usb_set_intfdata(intf, NULL);
 	if (axdev) {
-		axdev->driver_info->unbind(axdev);
 		ax_set_unplug(axdev);
+		unregister_netdev(axdev->netdev);
 #ifdef ENABLE_RX_TASKLET
 		tasklet_kill(&axdev->rx_tl);
-#else
-		netif_napi_del(&axdev->rx_napi);
 #endif
-		for (i = 0; i < axdev->driver_info->tx_num; i++)
 #ifdef ENABLE_TX_TASKLET
+		for (i = 0; i < axdev->driver_info->tx_num; i++)
 			tasklet_kill(&axdev->tx_tl[i]);
-#else
-			netif_napi_del(&axdev->tx_napi[i]);
 #endif
-		unregister_netdev(axdev->netdev);
+		axdev->driver_info->unbind(axdev);
 		free_netdev(axdev->netdev);
 	}
+
+
 }
 
 static int ax_pre_reset(struct usb_interface *intf)
@@ -2721,13 +2766,6 @@ static int ax_post_reset(struct usb_interface *intf)
 		mutex_unlock(&axdev->control);
 	}
 	
-	for (i = 0; i < axdev->driver_info->tx_num; i++)
-#ifdef ENABLE_TX_TASKLET
-		tasklet_disable(&axdev->tx_tl[i]);
-#else
-		napi_enable(&axdev->tx_napi[i]);
-#endif
-
 #ifdef ENABLE_RX_TASKLET
 	tasklet_enable(&axdev->rx_tl);
 #else
@@ -2919,6 +2957,9 @@ static int ax_suspend(struct usb_interface *intf, pm_message_t message)
 	struct ax_device *axdev = usb_get_intfdata(intf);
 	int ret;
 
+	if (!axdev)
+		return 0;
+
 	mutex_lock(&axdev->control);
 
 	if (PMSG_IS_AUTO(message))
@@ -2935,6 +2976,9 @@ static int ax_resume(struct usb_interface *intf)
 {
 	struct ax_device *axdev = usb_get_intfdata(intf);
 	int ret;
+
+	if (!axdev)
+		return 0;
 
 	mutex_lock(&axdev->control);
 

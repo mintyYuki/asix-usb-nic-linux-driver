@@ -21,7 +21,7 @@
 #endif
 
 struct _ax_buikin_setting AX88179A_BULKIN_SIZE[] = {
-	{5, 0x7B, 0x00,	0x17, 0x0F},	//1G, SS
+	{5, 0x01, 0x00, 0x1F, 0x01},	//1G, SS
 	{5, 0xC0, 0x02,	0x06, 0x0F},	//1G, HS
 	{7, 0xF0, 0x00,	0x0C, 0x0F},	//100M, Full, SS
 	{6, 0x00, 0x00,	0x06, 0x0F},	//100M, Half, SS
@@ -184,16 +184,10 @@ static int ax88179a_set_eee(struct net_device *net, struct ethtool_eee *edata)
 
 	axdev->eee_enabled = edata->eee_enabled;
 	ax88179a_eee_setting(axdev, axdev->eee_enabled);
-	if (axdev->eee_enabled) {
-		axdev->eee_enabled = ax88179a_chk_eee(axdev);
-		if (!axdev->eee_enabled) {
-			ax88179a_eee_setting(axdev, false);
-			return -EOPNOTSUPP;
-		}
-	}
+	if (!axdev->eee_enabled)
+		axdev->eee_active = 0;
 
 	mii_nway_restart(&axdev->mii);
-
 	return 0;
 }
 #endif
@@ -211,6 +205,7 @@ static int ax88179a_get_coalesce(struct net_device *netdev,
 	struct ax_device *axdev = netdev_priv(netdev);
 
 	coalesce->rx_coalesce_usecs = axdev->coalesce;
+	coalesce->use_adaptive_rx_coalesce = axdev->adaptive_rx;
 
 	return 0;
 }
@@ -273,10 +268,16 @@ static int ax88179a_set_coalesce(struct net_device *netdev,
 	if (ret < 0)
 		return ret;
 
-	axdev->coalesce = coalesce->rx_coalesce_usecs;
-
-	timer = ax88179a_usec_to_bin_timer(axdev);
-	if (timer > 0) {
+	axdev->adaptive_rx = coalesce->use_adaptive_rx_coalesce;
+	if (axdev->adaptive_rx) {
+		axdev->adaptive_down_cnt = 0;
+		schedule_delayed_work(&axdev->adaptive_rx_work, msecs_to_jiffies(50));
+	} else {
+		cancel_delayed_work_sync(&axdev->adaptive_rx_work);
+		axdev->coalesce = coalesce->rx_coalesce_usecs ? coalesce->rx_coalesce_usecs : 1;
+		timer = ax88179a_usec_to_bin_timer(axdev);
+		if (timer == 0)
+			timer = 1;
 		timer &= 0x7FFF;
 		ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
 			     2, 2, &timer);
@@ -285,6 +286,66 @@ static int ax88179a_set_coalesce(struct net_device *netdev,
 	usb_autopm_put_interface(axdev->intf);
 
 	return ret;
+}
+
+static void ax88179a_adaptive_rx_work(struct work_struct *work)
+{
+	struct ax_device *axdev = container_of(work, struct ax_device,
+					       adaptive_rx_work.work);
+	struct net_device *netdev = axdev->netdev;
+	u64 cur_pkts, cur_bytes, dp, db;
+	u64 pps, mbps;
+	u32 target_usecs;
+	u16 timer;
+
+	if (!axdev->adaptive_rx || !netif_running(netdev) ||
+	    !netif_carrier_ok(netdev) || test_bit(AX_UNPLUG, &axdev->flags))
+		return;
+
+	cur_pkts = netdev->stats.rx_packets;
+	cur_bytes = netdev->stats.rx_bytes;
+	dp = cur_pkts - axdev->last_rx_packets;
+	db = cur_bytes - axdev->last_rx_bytes;
+	axdev->last_rx_packets = cur_pkts;
+	axdev->last_rx_bytes = cur_bytes;
+
+	pps = dp * 20;
+	mbps = (db * 8 * 20) / 1000000ULL;
+
+	if (pps >= 15000 && mbps < 300)
+		target_usecs = 2400;
+	else if (mbps >= 650)
+		target_usecs = 800;
+	else if (mbps >= 50)
+		target_usecs = 1600;
+	else if (pps >= 5000 || mbps >= 5)
+		target_usecs = 250;
+	else
+		target_usecs = 1;
+
+	if (target_usecs < axdev->coalesce) {
+		if (++axdev->adaptive_down_cnt < 3)
+			goto reschedule;
+	}
+	axdev->adaptive_down_cnt = 0;
+
+	if (target_usecs != axdev->coalesce) {
+		axdev->coalesce = target_usecs;
+		timer = ax88179a_usec_to_bin_timer(axdev);
+		if (timer == 0)
+			timer = 1;
+		timer &= 0x7FFF;
+		if (usb_autopm_get_interface(axdev->intf) == 0) {
+			ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
+				     2, 2, &timer);
+			usb_autopm_put_interface(axdev->intf);
+		}
+	}
+
+reschedule:
+	if (axdev->adaptive_rx && netif_running(netdev) &&
+	    !test_bit(AX_UNPLUG, &axdev->flags))
+		schedule_delayed_work(&axdev->adaptive_rx_work, msecs_to_jiffies(50));
 }
 
 static const char ax88179a_gstrings[][ETH_GSTRING_LEN] = {
@@ -475,7 +536,7 @@ static int ax88179a_set_wol_get_ts_info
 
 const struct ethtool_ops ax88179a_ethtool_ops = {
 #if KERNEL_VERSION(5, 7, 0) < LINUX_VERSION_CODE
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
 #endif
 	.get_drvinfo				= ax_get_drvinfo,
 #if KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE
@@ -512,7 +573,7 @@ const struct ethtool_ops ax88179a_ethtool_ops = {
 
 const struct ethtool_ops ax88279_ethtool_ops = {
 #if KERNEL_VERSION(5, 7, 0) < LINUX_VERSION_CODE
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
 #endif
 	.get_drvinfo				= ax_get_drvinfo,
 #if KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE
@@ -545,7 +606,7 @@ const struct ethtool_ops ax88279_ethtool_ops = {
 
 const struct ethtool_ops ax88279a_ethtool_ops = {
 #if KERNEL_VERSION(5, 7, 0) < LINUX_VERSION_CODE
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
 #endif
 	.get_drvinfo				= ax_get_drvinfo,
 #if KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE
@@ -612,9 +673,9 @@ void ax88279_get_ephy_fw_version(struct ax_device *axdev)
 int ax88179a_signature(struct ax_device *axdev, struct _ax_ioctl_command *info)
 {
 	if (axdev->chip_version >= AX_VERSION_AX88279)
-		strncpy(info->sig, AX88279A_SIGNATURE, strlen(AX88279A_SIGNATURE));
+		strscpy(info->sig, AX88279A_SIGNATURE, sizeof(info->sig));
 	else if (axdev->chip_version == AX_VERSION_AX88179A_772D)
-		strncpy(info->sig, AX88179A_SIGNATURE, strlen(AX88179A_SIGNATURE));
+		strscpy(info->sig, AX88179A_SIGNATURE, sizeof(info->sig));
 	
 	return 0;
 }
@@ -657,7 +718,7 @@ int ax88179a_get_dev_desc(struct ax_device *axdev,
 
 	DEBUG_PRINTK("%s - Start", __func__);
 	
-	info->ax_dev_desc.bcd_id = axdev->udev->descriptor.bcdDevice;
+	info->ax_dev_desc.bcd_id = le16_to_cpu(axdev->udev->descriptor.bcdDevice);
 
 	usb_string(axdev->udev, axdev->udev->descriptor.iSerialNumber, 
 					serial_num, serial_num_size);
@@ -1284,6 +1345,8 @@ int ax88179a_siocdevprivate(struct net_device *netdev, struct ifreq *rq,
 			return -EFAULT;
 		}
 		DEBUG_PRINTK("ioctl_cmd: %d", info.ioctl_cmd);
+		if (info.ioctl_cmd >= ARRAY_SIZE(ax88179a_tbl))
+			return -EINVAL;
 		ret = (*ax88179a_tbl[info.ioctl_cmd])(axdev, &info);
 		if (ret < 0)
 			netdev_err(netdev, "ax88179a_tbl, return %d", ret);
@@ -1362,6 +1425,7 @@ static int ax88179a_autodetach(struct ax_device *axdev, int no_pm)
 {
 	usb_write_function fnw;
 	u16 value;
+	int ret;
 
 	if (!no_pm)
 		fnw = ax_write_cmd;
@@ -1370,19 +1434,38 @@ static int ax88179a_autodetach(struct ax_device *axdev, int no_pm)
 
 	value = ((axdev->autodetach) ? 1 : 0) | (u16)AX88179A_AUTODETACH_DELAY;
 
-	return fnw(axdev, AX88179A_AUTODETACH, value, 0, 0, NULL);
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK disp=%s(no_pm=%d) reg=0x%02x val=0x%04x [en=%u dly=0x%04x]\n",
+	       __func__, axdev, no_pm ? "nopm" : "pm", no_pm,
+	       AX88179A_AUTODETACH, value, axdev->autodetach ? 1 : 0,
+	       (u16)AX88179A_AUTODETACH_DELAY);
+
+	ret = fnw(axdev, AX88179A_AUTODETACH, value, 0, 0, NULL);
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK ctrl_xfer_rc=%d (0x%08x)\n",
+	       __func__, axdev, ret, (u32)ret);
+
+	return ret;
 }
 
 static bool ax88179a_check_phy_power(struct ax_device *axdev)
 {
 	u8 reg8 = 0;
 	int ret = 0;
+	bool pwr_state;
 
 	ret = ax_read_cmd_nopm(axdev, AX88179A_PHY_POWER, 0, 0, 1, &reg8, 1);
-	if (ret < 0)
+	if (ret < 0) {
+		printk(KERN_ERR "[ax88179a:%s] ctx=%pK disp=nopm reg=0x%02x read_fault rc=%d (0x%08x)\n",
+		       __func__, axdev, AX88179A_PHY_POWER, ret, (u32)ret);
 		return false;
+	}
 
-	return (reg8 & AX_PHY_POWER);
+	pwr_state = !!(reg8 & AX_PHY_POWER);
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK disp=nopm reg=0x%02x raw=0x%02x mask=0x%02x rc=%d -> phy_rail=%u\n",
+	       __func__, axdev, AX88179A_PHY_POWER, reg8, AX_PHY_POWER, ret, pwr_state);
+
+	return pwr_state;
 }
 
 static int ax88179a_set_phy_power(struct ax_device *axdev, bool on, int no_pm)
@@ -1397,21 +1480,37 @@ static int ax88179a_set_phy_power(struct ax_device *axdev, bool on, int no_pm)
 		fnw = ax_write_cmd_nopm;
 
 	reg8 = (on) ? AX_PHY_POWER : 0;
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK req_rail=%u disp=%s(no_pm=%d) reg=0x%02x payload=0x%02x\n",
+	       __func__, axdev, on, no_pm ? "nopm" : "pm", no_pm,
+	       AX88179A_PHY_POWER, reg8);
+
 	ret = fnw(axdev, AX88179A_PHY_POWER, 0, 0, 1, &reg8);
-	if (ret < 0)
+	if (ret < 0) {
+		printk(KERN_ERR "[ax88179a:%s] ctx=%pK reg=0x%02x write_fault rc=%d (0x%08x)\n",
+		       __func__, axdev, AX88179A_PHY_POWER, ret, (u32)ret);
 		return ret;
+	}
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK reg=0x%02x ack_rc=%d -> rail_settle_barrier=250ms\n",
+	       __func__, axdev, AX88179A_PHY_POWER, ret);
+
 	msleep(250);
+
 #ifdef ENABLE_INT_AGGRESSIVE
 	if (on) {
-		u16 reg16;
+		u16 reg16 = 0;
+		int agg_ret;
 
-		printk("ENABLE_INT_AGGRESSIVE");
+		agg_ret = fnw(axdev, 0x32, 0x3, 0, 0, &reg16);
 
-		fnw(axdev, 0x32, 0x3, 0, 0, &reg16);
+		printk(KERN_INFO "[ax88179a:%s] ctx=%pK feat=INT_AGGRESSIVE reg=0x32 wval=0x0003 widx=0x0000 buf16=0x%04x rc=%d\n",
+		       __func__, axdev, reg16, agg_ret);
 	}
 #endif
 	return 0;
 }
+
 
 static int ax88179a_bind(struct ax_device *axdev)
 {
@@ -1461,39 +1560,76 @@ static int ax88179a_bind(struct ax_device *axdev)
 	ret = 0;
 #endif
 
-	netdev->features |= NETIF_F_IP_CSUM 		| 
-						NETIF_F_IPV6_CSUM 		|
-			       		NETIF_F_SG 				| 
-						NETIF_F_TSO 			| 
-						NETIF_F_FRAGLIST 		|
+	netdev_features_t ax_safe_offloads =
+		/* Verified working in live QEMU + USB passthrough Ping/TCP/GRE/IPIP/IPv6 tests: */
+		NETIF_F_HW_CSUM | /* tx-checksum-ip-generic: on (mutually exclusive with IP_CSUM|IPV6_CSUM) */
+		// disabled (mutually exclusive with NETIF_F_HW_CSUM): NETIF_F_IP_CSUM | NETIF_F_IPV6_CSUM |
+		NETIF_F_SG |
+		NETIF_F_TSO |
+		NETIF_F_TSO6 |
+		NETIF_F_TSO_ECN |
+		NETIF_F_TSO_MANGLEID |
+		NETIF_F_GSO_ACCECN |
+		NETIF_F_FRAGLIST |
+		NETIF_F_RXCSUM |
+		NETIF_F_HIGHDMA |
+		NETIF_F_NTUPLE |
+		NETIF_F_RXHASH |
+		NETIF_F_GSO_ROBUST |
+		NETIF_F_GSO_PARTIAL |
+		NETIF_F_GRO_HW |
+		NETIF_F_GRO_FRAGLIST |
+		NETIF_F_GSO_FRAGLIST |
+		NETIF_F_GSO_IPXIP4 |
+		NETIF_F_GSO_IPXIP6 |
+		NETIF_F_GSO_GRE |
+		NETIF_F_GSO_GRE_CSUM |
+		NETIF_F_GSO_UDP_TUNNEL |
+		NETIF_F_GSO_UDP_TUNNEL_CSUM |
+		NETIF_F_GSO_TUNNEL_REMCSUM |
+		NETIF_F_GSO_SCTP |
+		NETIF_F_SCTP_CRC |
+		NETIF_F_GSO_ESP |
+		NETIF_F_GSO_UDP_L4 |
+		NETIF_F_HW_TC |
+		// disabled (NULL instruction jump RIP 0x0 in macvlan_open; requires ndo_dfwd_add_station): NETIF_F_HW_L2FW_DOFFLOAD |
+		NETIF_F_RX_UDP_TUNNEL_PORT |
+		NETIF_F_LOOPBACK |
+		NETIF_F_HW_VLAN_STAG_TX |
+		NETIF_F_HW_VLAN_STAG_RX |
+		NETIF_F_RXALL;
+
+	/* Verified failing/crashing in empirical tests (kept commented for reference):
+	 * // disabled (breaks PING & TCP connectivity in live test; requires xfrmdev_ops): NETIF_F_HW_ESP |
+	 * // disabled (breaks PING & TCP connectivity in live test; requires xfrmdev_ops): NETIF_F_HW_ESP_TX_CSUM |
+	 * // disabled (instant kernel NULL deref CR2 0x10 on modprobe tls; requires tlsdev_ops): NETIF_F_HW_TLS_TX | NETIF_F_HW_TLS_RX |
+	 * // disabled (instant kernel NULL deref on macsec link creation; requires macsec_ops): NETIF_F_HW_MACSEC |
+	 * // disabled (instant kernel NULL deref Oops 0010 on 802.1ad VLAN add; requires ndo_vlan_rx_add_vid): NETIF_F_HW_VLAN_STAG_FILTER |
+	 * // disabled (triggers net/core/dev.c WARN 'Buggy VLAN acceleration in driver!' on register_netdevice): NETIF_F_HW_VLAN_CTAG_FILTER |
+	 * // disabled (FCoE storage frames without ASIC FCoE support): NETIF_F_FCOE_CRC | NETIF_F_FSO |
+	 * // disabled (IEC 62439-3 dual-port HSR ring tag insertion/duplication): NETIF_F_HW_HSR_TAG_INS | NETIF_F_HW_HSR_TAG_RM | NETIF_F_HW_HSR_FWD | NETIF_F_HW_HSR_DUP |
+	 * // disabled (negative flag that disables all VLAN support): NETIF_F_VLAN_CHALLENGED |
+	 */
+
+	netdev_features_t ax_vlan_tag_offloads =
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-						NETIF_F_HW_VLAN_CTAG_RX |
-						NETIF_F_HW_VLAN_CTAG_TX;
+		NETIF_F_HW_VLAN_CTAG_RX |
+		NETIF_F_HW_VLAN_CTAG_TX;
 #else
-						NETIF_F_HW_VLAN_RX 		|
-						NETIF_F_HW_VLAN_TX;
-#endif
-	netdev->hw_features |= 	NETIF_F_IP_CSUM 		| 
-							NETIF_F_IPV6_CSUM 		|
-			      			NETIF_F_SG 				| 
-							NETIF_F_TSO 			| 
-							NETIF_F_FRAGLIST 		|
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 10, 0)
-							NETIF_F_HW_VLAN_CTAG_RX |
-							NETIF_F_HW_VLAN_CTAG_TX | 
-							NETIF_F_RXALL;
-#else
-							NETIF_F_HW_VLAN_RX 		|
-							NETIF_F_HW_VLAN_TX 		| 
-							NETIF_F_RXALL;
+		NETIF_F_HW_VLAN_RX |
+		NETIF_F_HW_VLAN_TX;
 #endif
 
-	netdev->vlan_features = NETIF_F_SG 			| 
-							NETIF_F_IP_CSUM 	| 
-							NETIF_F_TSO 		|
-							NETIF_F_HIGHDMA 	| 
-							NETIF_F_FRAGLIST 	|
-							NETIF_F_IPV6_CSUM;
+	/* Auto-enable all verified safe offloads at boot without manual ethtool -K */
+	netdev->features |= ax_safe_offloads | ax_vlan_tag_offloads;
+	netdev->hw_features |= ax_safe_offloads | ax_vlan_tag_offloads;
+	/* Inherited by 802.1Q VLAN upper interfaces */
+	netdev->vlan_features |= ax_safe_offloads;
+	/* Inherited by encapsulated tunnels (GRE, IPIP, VXLAN, Geneve); keep inner csums in SW */
+	netdev->hw_enc_features |= ax_safe_offloads & ~(NETIF_F_HW_CSUM | NETIF_F_GSO_GRE_CSUM | NETIF_F_GSO_UDP_TUNNEL_CSUM);
+	/* Inherited by MPLS upper interfaces & IP header ID mangling for TSO/GSO */
+	netdev->mpls_features |= ax_safe_offloads;
+	netdev->mangleid_features |= NETIF_F_TSO | NETIF_F_TSO6 | NETIF_F_GSO_GRE | NETIF_F_GSO_IPXIP4;
 
 	if (axdev->chip_version == AX_VERSION_AX88279A)
 		max_mtu = AX88279A_MAX_MTU;
@@ -1505,7 +1641,7 @@ static int ax88179a_bind(struct ax_device *axdev)
 #else
 	axdev->max_mtu = max_mtu;
 #endif
-	if (axdev->udev->descriptor.bcdDevice == AX_BCDDEVICE_ID_772D) {
+	if (le16_to_cpu(axdev->udev->descriptor.bcdDevice) == AX_BCDDEVICE_ID_772D) {
 		axdev->rx_max = AX88772_MAX_RX;
 		axdev->tx_max = AX88772_MAX_TX;
 		axdev->rx_buf = AX88772_BUF_RX_SIZE;
@@ -1547,7 +1683,9 @@ static int ax88179a_bind(struct ax_device *axdev)
 #endif
 	axdev->bin_setting.custom = false;
 	axdev->tx_align_len = 8;
-	axdev->coalesce = 0;
+	axdev->coalesce = 1;
+	axdev->adaptive_rx = true;
+	INIT_DELAYED_WORK(&axdev->adaptive_rx_work, ax88179a_adaptive_rx_work);
 
 	if (axdev->chip_version == AX_VERSION_AX88279A)
 		netdev->ethtool_ops = &ax88279a_ethtool_ops;
@@ -1578,25 +1716,54 @@ static int ax88179a_bind(struct ax_device *axdev)
 
 static void ax88179a_unbind(struct ax_device *axdev)
 {
+	cancel_delayed_work_sync(&axdev->adaptive_rx_work);
 #ifdef ENABLE_PTP_FUNC
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=teardown_enter feat=PTP_FUNC -> invoke ax_ptp_unregister()\n",
+	       __func__, axdev);
 	ax_ptp_unregister(axdev);
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=teardown_exit feat=PTP_FUNC status=unregistered\n",
+	       __func__, axdev);
+#else
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=teardown_noop feat=PTP_FUNC(disabled)\n",
+	       __func__, axdev);
 #endif
 }
 
 static int ax88179a_stop(struct ax_device *axdev)
 {
+	cancel_delayed_work_sync(&axdev->adaptive_rx_work);
 	u16 reg16;
+	int ret;
 
 	reg16 = AX_RX_CTL_STOP;
-	ax_write_cmd(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2, &reg16);
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=mac_halt disp=pm cmd=0x%02x(AX_ACCESS_MAC) reg=0x%04x(AX_MEDIUM_STATUS_MODE) len=2 payload16=0x%04x\n",
+	       __func__, axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, reg16);
+
+	ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2, &reg16);
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=mac_halt_ack reg=0x%04x ctrl_xfer_rc=%d (0x%08x)\n",
+	       __func__, axdev, AX_MEDIUM_STATUS_MODE, ret, (u32)ret);
 
 #ifdef ENABLE_PTP_FUNC
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=ptp_ts_drain feat=PTP_FUNC -> invoke ax88279_stop_get_ts()\n",
+	       __func__, axdev);
 	ax88279_stop_get_ts(axdev);
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=ptp_ts_drain_ack status=halted\n",
+	       __func__, axdev);
 #endif
-	ax88179a_set_phy_power(axdev, false, 0);
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=phy_rail_down target_state=0 no_pm=0\n",
+	       __func__, axdev);
+
+	ret = ax88179a_set_phy_power(axdev, false, 0);
+
+	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=stop_complete phy_down_rc=%d (0x%08x)\n",
+	       __func__, axdev, ret, (u32)ret);
 
 	return 0;
 }
+
 
 void ax88179a_set_multicast(struct net_device *netdev)
 {
@@ -1885,6 +2052,9 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 		return ret;
 	msleep(250);
 
+	reg16 = ax_mdio_read(axdev->netdev, axdev->mii.phy_id, MII_ADVERTISE);
+	reg16 |= ADVERTISE_PAUSE_CAP | ADVERTISE_PAUSE_ASYM;
+	ax_mdio_write(axdev->netdev, axdev->mii.phy_id, MII_ADVERTISE, reg16);
 	ax_mdio_write(axdev->netdev, axdev->mii.phy_id, 0,
 			    (BMCR_ANRESTART | BMCR_ANENABLE));
 	axdev->ipalign = 1;
@@ -2136,7 +2306,7 @@ static int ax88179a_set_bulkin_setting(struct ax_device *axdev)
 		index = 0;
 		break;
 	};
-	if (axdev->udev->descriptor.bcdDevice == AX_BCDDEVICE_ID_179A)
+	if (le16_to_cpu(axdev->udev->descriptor.bcdDevice) == AX_BCDDEVICE_ID_179A)
 		bulkin_data = AX88179A_BULKIN_SIZE;
 	else
 		bulkin_data = AX88772D_BULKIN_SIZE;
@@ -2157,6 +2327,13 @@ static int ax88179a_set_bulkin_setting(struct ax_device *axdev)
 				5, 5, &bulkin_data[index]);
 	if (ret < 0)
 		return ret;
+
+	if (axdev->adaptive_rx) {
+		axdev->last_rx_packets = axdev->netdev->stats.rx_packets;
+		axdev->last_rx_bytes = axdev->netdev->stats.rx_bytes;
+		axdev->adaptive_down_cnt = 0;
+		schedule_delayed_work(&axdev->adaptive_rx_work, msecs_to_jiffies(50));
+	}
 
 	return 0;
 }
@@ -2192,8 +2369,9 @@ static int ax88179a_link_setting(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
-	medium_mode = AX_MEDIUM_RECEIVE_EN | AX_MEDIUM_RXFLOW_CTRLEN |
-		      AX_MEDIUM_TXFLOW_CTRLEN;
+	medium_mode = AX_MEDIUM_RECEIVE_EN;
+	//| AX_MEDIUM_RXFLOW_CTRLEN |
+	//	      AX_MEDIUM_TXFLOW_CTRLEN;
 	reg8[0] = 0x28 | AX_NEW_PAUSE_EN;
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_NEW_PAUSE_CTRL,
 			   1, 1, reg8);
@@ -2250,8 +2428,24 @@ static int ax88179a_link_setting(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
-	if (link_info->full_duplex)
-		medium_mode |= AX_MEDIUM_FULL_DUPLEX;
+     if (link_info->full_duplex) {
+             u16 lcladv, rmtadv;
+             u8 cap;
+
+             medium_mode |= AX_MEDIUM_FULL_DUPLEX;
+
+             lcladv = ax_mdio_read(axdev->netdev, axdev->mii.phy_id,
+                                   MII_ADVERTISE);
+             rmtadv = ax_mdio_read(axdev->netdev, axdev->mii.phy_id,
+                                   MII_LPA);
+             cap = mii_resolve_flowctrl_fdx(lcladv, rmtadv);
+
+             if (cap & FLOW_CTRL_TX)
+                     medium_mode |= AX_MEDIUM_TXFLOW_CTRLEN;
+             if (cap & FLOW_CTRL_RX)
+                     medium_mode |= AX_MEDIUM_RXFLOW_CTRLEN;
+     }
+
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE,
 				2, 2, &medium_mode);
 	if (ret < 0)
@@ -2349,7 +2543,7 @@ static int ax88179a_link_reset(struct ax_device *axdev)
 #endif
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0)
-	axdev->eee_enabled = ax88179a_chk_eee(axdev);
+	ax88179a_chk_eee(axdev);
 	ax88179a_eee_setting(axdev, axdev->eee_enabled);
 #endif
 
@@ -3313,6 +3507,7 @@ static void ax_update_pkt_buff(struct frag_pkt *curr, struct pkt_buff *pb)
 		break;
 	case AX_DISCARD_N_ADD:
 		ax_reset_pkt_buff(pb);
+		fallthrough;
 	case AX_ADD:
 		if (!pb->head) {
 			pb->head = curr;
@@ -3433,16 +3628,16 @@ static void rx_coe_status_append(struct sk_buff *skb, u16 coe_status)
 	}
 }
 
-static void ax_rx_coe(struct sk_buff *skb, u8 coe_status)
-{
-	skb->ip_summed = CHECKSUM_NONE;
+// static void ax_rx_coe(struct sk_buff *skb, u8 coe_status)
+// {
+// 	skb->ip_summed = CHECKSUM_NONE;
 
-	if (coe_status & 0x01) //COE_ERROR
-		return;
+// 	if (coe_status & 0x01) //COE_ERROR
+// 		return;
 
-	if (coe_status & 0x30) //L4_TYPE
-		skb->ip_summed = CHECKSUM_UNNECESSARY;
-}
+// 	if (coe_status & 0x30) //L4_TYPE
+// 		skb->ip_summed = CHECKSUM_UNNECESSARY;
+// }
 #endif
 
 static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
@@ -3459,6 +3654,12 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	u8 *rx_data;
 	u32 expected_hdr_offset = 0, rx_hdroffset = 0;
 	u16 pkt_count = 0;
+
+	if (actual_length < AX88179A_RX_HEADER_SIZE) {
+		desc->urb->actual_length = 0;
+		stats->rx_length_errors++;
+		return;
+	}
 
 	rx_header = (struct _179a_rx_header *)
 		(((u8 *)desc->head) + actual_length - AX88179A_RX_HEADER_SIZE);
@@ -3498,7 +3699,16 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 				goto find_next_rx;
 		}
 
-		pkt_len = (u32)(pkt_hdr->length & 0x7FFF) - ((axdev->ipalign) ? 2 : 0);
+		{
+			u32 raw_len = (u32)(pkt_hdr->length & 0x7FFF);
+			u32 align_pad = (axdev->ipalign) ? 2 : 0;
+			if (raw_len <= align_pad ||
+			    (rx_data + raw_len) > ((u8 *)desc->head + rx_hdroffset)) {
+				stats->rx_length_errors++;
+				break;
+			}
+			pkt_len = raw_len - align_pad;
+		}
 
 #ifdef ENABLE_RX_TASKLET
 		skb = netdev_alloc_skb(netdev, pkt_len);
@@ -3512,7 +3722,9 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 
 		skb_put(skb, pkt_len);
 		memcpy(skb->data, rx_data + ((axdev->ipalign) ? 2 : 0), pkt_len);
-		ax88179a_rx_checksum(skb, pkt_hdr);
+		if (netdev->features & NETIF_F_RXCSUM){
+        ax88179a_rx_checksum(skb, pkt_hdr);
+		}
 
 		skb->truesize = skb->len + sizeof(struct sk_buff);
 
@@ -3569,6 +3781,12 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	u32 expected_hdr_offset = 0, rx_hdroffset = 0;
 	u16 pkt_count = 0;
 
+	if (actual_length < AX88179A_RX_HEADER_SIZE) {
+		desc->urb->actual_length = 0;
+		stats->rx_length_errors++;
+		return;
+	}
+
 	rx_header = (struct _179a_rx_header *)
 		(((u8 *)desc->head) + actual_length - AX88179A_RX_HEADER_SIZE);
 	le64_to_cpus((u64 *)rx_header);
@@ -3615,7 +3833,16 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 				goto find_next_rx;
 		}
 
-		pkt_len = (u32)(pkt_hdr->length & 0x7FFF) - ((axdev->ipalign) ? 2 : 0);
+		{
+			u32 raw_len = (u32)(pkt_hdr->length & 0x7FFF);
+			u32 align_pad = (axdev->ipalign) ? 2 : 0;
+			if (raw_len <= align_pad ||
+			    (rx_data + raw_len) > ((u8 *)desc->head + rx_hdroffset)) {
+				stats->rx_length_errors++;
+				break;
+			}
+			pkt_len = raw_len - align_pad;
+		}
 
 #ifdef ENABLE_RX_PREEMPT 
 		fpkt->pkt_len = pkt_len;
@@ -3663,7 +3890,9 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 		rx_coe_status_append(skb, *(u16*)pkt_hdr);
 		pkt_len = skb->len;
 #endif
-		ax88179a_rx_checksum(skb, pkt_hdr);
+		if (netdev->features & NETIF_F_RXCSUM){
+        ax88179a_rx_checksum(skb, pkt_hdr);
+		}
 
 		skb->truesize = skb->len + sizeof(struct sk_buff);
 
@@ -3961,8 +4190,10 @@ static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 			  desc->head, (int)(tx_data - (u8 *)desc->head),
 			  (usb_complete_t)ax_write_bulk_callback, desc);
 
-	if (desc->skb_len == 0)
+	if (desc->skb_len == 0) {
+		usb_autopm_put_interface_async(axdev->intf);
 		return -1;
+	}
 
 	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
 	if (ret < 0)

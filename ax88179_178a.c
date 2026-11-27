@@ -107,7 +107,7 @@ const struct ethtool_ops ax88179_ethtool_ops = {
 
 int ax88179_signature(struct ax_device *axdev, struct _ax_ioctl_command *info)
 {
-	strncpy(info->sig, AX88179_SIGNATURE, strlen(AX88179_SIGNATURE));
+	strscpy(info->sig, AX88179_SIGNATURE, sizeof(info->sig));
 	return 0;
 }
 
@@ -463,21 +463,27 @@ int ax88179_set_mac_addr(struct net_device *netdev, void *p)
 	if (!is_valid_ether_addr(addr->sa_data))
 		return -EADDRNOTAVAIL;
 
-	if (netif_running(netdev))
-		return -EBUSY;
-#if KERNEL_VERSION(5, 16, 0) <= LINUX_VERSION_CODE
-	eth_hw_addr_set(netdev, addr->sa_data);
-#else
-	memcpy(netdev->dev_addr, addr->sa_data, ETH_ALEN);	
-#endif
+	if (test_bit(AX_UNPLUG, &axdev->flags))
+		return -ENODEV;
 
-	ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX_NODE_ID, ETH_ALEN,
-			   ETH_ALEN, addr->sa_data);
+	ret = usb_autopm_get_interface(axdev->intf);
 	if (ret < 0)
 		return ret;
 
-	return 0;
+	mutex_lock(&axdev->control);
+	ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX_NODE_ID, ETH_ALEN,
+			   ETH_ALEN, addr->sa_data);
+	if (ret >= 0) {
+#if KERNEL_VERSION(5, 16, 0) <= LINUX_VERSION_CODE
+		eth_hw_addr_set(netdev, addr->sa_data);
+#else
+		memcpy(netdev->dev_addr, addr->sa_data, ETH_ALEN);
+#endif
+	}
+	mutex_unlock(&axdev->control);
+	usb_autopm_put_interface(axdev->intf);
 
+	return ret < 0 ? ret : 0;
 }
 
 static int ax88179_check_eeprom(struct ax_device *axdev)
@@ -892,16 +898,18 @@ static int ax88179_bind(struct ax_device *axdev)
 
 	PRINT_VERSION_179(axdev, AX_DRIVER_STRING_179_178A);
 
-	netdev->features |= NETIF_F_IP_CSUM 	| 
-						NETIF_F_IPV6_CSUM 	|
-			       		NETIF_F_SG 			| 
-						NETIF_F_TSO 		| 
-						NETIF_F_FRAGLIST;
-	netdev->hw_features |= 	NETIF_F_IP_CSUM 	| 
-							NETIF_F_IPV6_CSUM 	|
-			       			NETIF_F_SG 			| 
-							NETIF_F_TSO 		| 
-							NETIF_F_FRAGLIST;
+	netdev->features |= NETIF_F_IP_CSUM |
+						NETIF_F_IPV6_CSUM |
+						NETIF_F_SG |
+						NETIF_F_TSO |
+						NETIF_F_FRAGLIST |
+						NETIF_F_RXCSUM;
+	netdev->hw_features |= NETIF_F_IP_CSUM |
+						   NETIF_F_IPV6_CSUM |
+						   NETIF_F_SG |
+						   NETIF_F_TSO |
+						   NETIF_F_FRAGLIST |
+						   NETIF_F_RXCSUM;
 
 #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
 	netdev->max_mtu = (9 * KB_SIZE);
@@ -1211,6 +1219,12 @@ static void ax88179_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 
 		memcpy(skb->data, rx_data, pkt_len);
 		skb_put(skb, pkt_len);
+
+		if (netdev->features & NETIF_F_RXCSUM)
+			ax88179_rx_checksum(skb, &pkt_hdr);
+
+		skb->protocol = eth_type_trans(skb, netdev);
+
 
 		ax88179_rx_checksum(skb, &pkt_hdr);
 
