@@ -4,7 +4,7 @@
 
 > **Warning / Use at Your Own Risk:** This is an experimental, fun niche fork tuned for maximum USB 3.0 URB packing and minimal CPU load on weak hosts. It **can panic/crash your kernel** if things go wrong—**do not** run this in production or anywhere uptime matters and crashes are unacceptable. That said, in personal testing it has been running stable.
 
-## What Changed vs Upstream ASIX `1.3.0`
+## What Changed vs Upstream ASIX `4.1.0`
 
 ### 1. Throughput, 64 KiB URB Batching & Adaptive Coalescing (`AX88179B`)
 - **64 KiB TX & RX URB Batching (`TX_CASECADES_SIZE = 64 KiB`, `AX88179A_BUF_RX_SIZE = 66 KiB`, HW watermark `0x1F`):**
