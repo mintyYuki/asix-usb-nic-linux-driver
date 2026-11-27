@@ -9,35 +9,28 @@
 #define ENABLE_AUTODETACH_FUNC      0
 #define ENABLE_MAC_PASS             0
 
-// 1 -> 0
 #define ENABLE_INT_AGGRESSIVE       1
 #define ENABLE_INT_POLLING          0
 #define ENABLE_AUTOSUSPEND          0
 #define ENABLE_TX_TASKLET           0
 #define ENABLE_RX_TASKLET           0
 
-// enabled by me
-// then off
 #define ENABLE_QUEUE_PRIORITY       0
 
 #define ENABLE_LPM                  1
 #define ENABLE_SUSPEND_LP           1
 
-// enabled by me for testing
 #define ENABLE_QAV                  0
 #define ENABLE_RX_PREEMPT           0
-// coe enabled by me
 #define ENABLE_COE                  1
 #define ENABLE_LSO                  1
 
-// 0 -> 1
 #define ENABLE_PTP_FUNC             0
 #define ENABLE_PTP_DEBUG            0
 
 #define ENABLE_PTP_125M_CLK         0
 #define ENABLE_PTP_PPS              0
 
-// 0 -> 1
 #define ENABLE_PTP_NORMAL_PKT       0
 
 
