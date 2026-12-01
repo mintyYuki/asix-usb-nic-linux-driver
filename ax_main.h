@@ -241,14 +241,9 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_RXCOE_UDPV6				0x40
 	#define AX_RXCOE_ICMV6				0x80
 
-#if KERNEL_VERSION(2, 6, 22) < LINUX_VERSION_CODE
 	#define AX_RXCOE_DEF_CSUM			(AX_RXCOE_IP	| AX_RXCOE_TCP  	| \
 										 AX_RXCOE_UDP	| AX_RXCOE_ICMV6 	| \
 										 AX_RXCOE_TCPV6	| AX_RXCOE_UDPV6)
-#else
-	#define AX_RXCOE_DEF_CSUM			(AX_RXCOE_IP 	| AX_RXCOE_TCP 		| \
-					 					AX_RXCOE_UDP)
-#endif
 
 #define AX_TXCOE_CTL					0x35
 	#define AX_TXCOE_IP					0x01
@@ -259,12 +254,8 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_TXCOE_TCPV6				0x20
 	#define AX_TXCOE_UDPV6				0x40
 	#define AX_TXCOE_ICMV6				0x80
-#if KERNEL_VERSION(2, 6, 22) < LINUX_VERSION_CODE
 	#define AX_TXCOE_DEF_CSUM			(AX_TXCOE_TCP  	| AX_TXCOE_UDP | \
 					 					 AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6)
-#else
-	#define AX_TXCOE_DEF_CSUM			(AX_TXCOE_TCP	| AX_TXCOE_UDP)
-#endif
 #define AX_PAUSE_WATERLVL_LOW			0x54
 #define AX_PAUSE_WATERLVL_HIGH			0x55
 #define AX_RX_FREE_BUF_LOW				0x57
@@ -659,8 +650,6 @@ struct driver_info {
 	int		(*ptp_init)(struct ax_device *axdev);
 	void	(*ptp_remove)(struct ax_device *axdev);
 #endif
-
-	unsigned long 	napi_weight;
 	size_t			buf_rx_size;
 	int				tx_num;
 };
@@ -746,15 +735,10 @@ void ax_set_tx_qlen(struct ax_device *dev);
 void ax_write_bulk_callback(struct urb *urb);
 
 void ax_get_drvinfo(struct net_device *net, struct ethtool_drvinfo *info);
-#if KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE
-int ax_get_settings(struct net_device *net, struct ethtool_cmd *cmd);
-int ax_set_settings(struct net_device *net, struct ethtool_cmd *cmd);
-#else
 int ax_get_link_ksettings(struct net_device *netdev,
 			  struct ethtool_link_ksettings *cmd);
 int ax_set_link_ksettings(struct net_device *netdev,
 			  const struct ethtool_link_ksettings *cmd);
-#endif
 u32 ax_get_msglevel(struct net_device *netdev);
 void ax_set_msglevel(struct net_device *netdev, u32 value);
 void ax_get_wol(struct net_device *net, struct ethtool_wolinfo *wolinfo);

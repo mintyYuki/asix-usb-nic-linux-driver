@@ -19,8 +19,6 @@
 
 #define AX88179A_BIN_TIMER_UINT			800		//ns
 
-#define AX88179A_NAPI_WEIGHT			256
-#define AX88279_NAPI_WEIGHT				256
 #define AX88179A_BUF_RX_SIZE			(66 * KB_SIZE)
 #define AX88772_BUF_RX_SIZE				(24 * KB_SIZE)
 #define AX88279_BUF_RX_SIZE				(48 * KB_SIZE)
@@ -272,10 +270,8 @@ extern const struct driver_info ax88279a_info;
 extern const struct driver_info ax88279_info;
 extern const struct driver_info ax88179a_info;
 extern const struct driver_info ax88772d_info;
-#if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
 int ax88179a_siocdevprivate(struct net_device *netdev, struct ifreq *rq,
 			    void __user *udata, int cmd);
-#endif
 int ax88179a_ioctl(struct net_device *net, struct ifreq *rq, int cmd);
 void ax88179a_set_multicast(struct net_device *net);
 int ax88179a_get_sset_count(struct net_device *dev, int sset);

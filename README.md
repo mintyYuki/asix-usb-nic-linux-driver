@@ -10,8 +10,6 @@
 - **64 KiB TX & RX URB Batching (`TX_CASECADES_SIZE = 64 KiB`, `AX88179A_BUF_RX_SIZE = 66 KiB`, HW watermark `0x1F`):**
   - Packs ~41 standard 1500-byte frames per USB 3.2 Bulk URB (`~62.6 KiB` RX / `~65–67 KiB` TX) instead of flushing small 12–16 KiB chunks, hitting the single-TRB 64 KiB xHCI sweet spot.
   - Cuts xHCI interrupts and NAPI/softirq overhead dramatically—dropping gigabit RX CPU usage on an old, weak CPU from **~50% down to ~10–20%** with slightly higher raw throughput.
-- **Higher NAPI Poll Budget (`AX88179A_NAPI_WEIGHT = 256`):**
-  - Raised from `64` to `256` so a single NAPI poll drains multiple 64 KiB URBs without `ksoftirqd` rescheduling churn.
 - **Adaptive RX Interrupt Coalescing (`ethtool -C <iface> adaptive-rx on/off`):**
   - Adds standard `ethtool` `adaptive-rx` support (`on` by default) driven by a 50 ms `delayed_work` telemetry loop (`ax88179a_adaptive_rx_work`) that adjusts `AX_RX_BULKIN_QTIMR_LOW` without shrinking buffers:
     - **Idle (`< 800 pps` & `< 5 Mbps`):** `1 µs` (`timer = 1` tick / `800 ns`) for instant short-packet flushes and lowest possible idle ping.
@@ -69,8 +67,6 @@ value.
 | **AX88279A** | `0B95:1790` | `0x0500` | USB 3.2 to 2.5G Ethernet Chips |
 | **AX88279**  | `0B95:1790` | `0x0400` | USB 3.2 to 2.5G Ethernet Chips |
 | **AX88179B, AX88179A** | `0B95:1790` | `0x0200` | USB 3.2 to Gigabit Ethernet Chips |
-| **AX88179**  | `0B95:1790` | `0x0100` | USB 3.2 to Gigabit Ethernet Chips |
-| **AX88178A** | `0B95:178A` | —        | USB 2.0 to Gigabit Ethernet Chips |
 | **AX88772E, AX88772D** | `0B95:1790` | `0x0300` | USB 2.0 to Fast Ethernet Chips |
 
 > **AX88179B** and **AX88772E** are newer silicon revisions of AX88179A / AX88772D
@@ -87,24 +83,11 @@ The package also ships user-space programming utilities that support:
 | `ax88279_programmer`  | AX88279A, AX88279 |
 | `ax88179_programmer`  | AX88179 |
 
-### Compatible OEM / third-party adapters
-
-The driver also binds the following AX88179-based OEM products:
-
-| Vendor | USB VID:PID |
-|--------|-------------|
-| Sitecom | `0DF6:0072` |
-| Lenovo  | `17EF:304B` |
-| Toshiba | `0930:0A13` |
-| Samsung | `04E8:A100` |
-| D-Link  | `2001:4A00` |
-| Magic Control | `0711:0179` |
-
 ---
 
 ## Prerequisites
 
-- Linux kernel sources installed and matching the running kernel.
+- Linux kernel **7.0+** headers/sources installed and matching the running kernel.
 - Kernel built with USB host support (XHCI / EHCI / OHCI / UHCI).
 
 ## Build
@@ -142,16 +125,6 @@ sudo rmmod ax_usb_nic
 
 ---
 
-## License & Attribution
+## Fork Note
 
-Licensed under **GPL-2.0** (matching the Linux kernel and upstream ASIX driver).
-Portions of this driver derive from the Linux kernel; original copyright notices
-are retained in the respective source files.
-
-- Upstream driver: Copyright (c) ASIX Electronics Corporation.
-- 64 KiB URB batching, NAPI weight tuning, and adaptive RX coalescing modifications: Copyright (c) Yuki (`mintyYuki`).
-
-Under **GPL-2.0** (Sections 1 & 2a), you are free to use, modify, and redistribute
-this code under GPL-2.0, **provided that you keep all original and contributor
-copyright/attribution notices intact and prominently document your own changes**—do
-not strip attribution or redistribute these modifications as your own uncredited work.
+This is an unofficial community fork of the ASIX `ax_usb_nic` driver modified for `AX88179B` on Linux 7.0+. Original copyright notices remain in the source files.

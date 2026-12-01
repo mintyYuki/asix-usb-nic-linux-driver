@@ -8,7 +8,7 @@ BLACKLIST_FILE = ax_usb_nic_blacklist.conf
 BLACKLIST_PATH = /etc/modprobe.d/
 
 obj-m := $(TARGET).o
-$(TARGET)-objs := ax_main.o ax88179_178a.o ax88179a_772d.o ax_ptp.o
+$(TARGET)-objs := ax_main.o ax88179a_772d.o ax_ptp.o
 EXTRA_CFLAGS = -fno-pie
 TOOL_EXTRA_CFLAGS = -Werror
 

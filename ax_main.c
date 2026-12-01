@@ -15,7 +15,6 @@
  * this program. If not, see <https://www.gnu.org/licenses/>.
  ******************************************************************************/
 #include "ax_main.h"
-#include "ax88179_178a.h"
 #include "ax88179a_772d.h"
 #ifdef ENABLE_PTP_FUNC
 #include "ax_ptp.h"
@@ -53,7 +52,6 @@ static void ax_set_carrier(struct ax_device *axdev);
 
 static int eth_speed[] = {0, 10, 100, 1000, 2500};
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 18, 0)
 void ax_get_drvinfo(struct net_device *net, struct ethtool_drvinfo *info)
 {
 	struct ax_device *axdev = netdev_priv(net);
@@ -66,77 +64,7 @@ void ax_get_drvinfo(struct net_device *net, struct ethtool_drvinfo *info)
 		axdev->fw_version[0], axdev->fw_version[1],
 		axdev->fw_version[2], axdev->fw_version[3]);
 }
-#else
-static size_t ax_strscpy(char *dest, const char *src, size_t size)
-{
-	size_t len = strnlen(src, size) + 1;
-	if (len > size) {
-		if (size)
-			dest[0] = '\0';
-		return 0;
-	}
-	memcpy(dest, src, len);
-	return len;
-}
 
-void ax_get_drvinfo(struct net_device *net, struct ethtool_drvinfo *info)
-{
-	struct ax_device *axdev = netdev_priv(net);
-
-	ax_strscpy(info->driver, MODULENAME, sizeof(info->driver));
-	ax_strscpy(info->version, DRIVER_VERSION, sizeof(info->version));
-	usb_make_path(axdev->udev, info->bus_info, sizeof(info->bus_info));
-
-	sprintf(info->fw_version, "v%d.%d.%d.%d",
-		axdev->fw_version[0], axdev->fw_version[1],
-		axdev->fw_version[2], axdev->fw_version[3]);
-}	
-#endif
-
-#if KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE
-int ax_get_settings(struct net_device *netdev, struct ethtool_cmd *cmd)
-{
-	struct ax_device *axdev = netdev_priv(netdev);
-	int ret;
-
-	if (!axdev->mii.mdio_read)
-		return -EOPNOTSUPP;
-
-	ret = usb_autopm_get_interface(axdev->intf);
-	if (ret < 0)
-		return ret;
-
-	mutex_lock(&axdev->control);
-
-	mii_ethtool_gset(&axdev->mii, cmd);
-
-	mutex_unlock(&axdev->control);
-
-	usb_autopm_put_interface(axdev->intf);
-
-	return 0;
-}
-
-int ax_set_settings(struct net_device *netdev, struct ethtool_cmd *cmd)
-{
-	struct ax_device *axdev = netdev_priv(netdev);
-	int ret;
-
-	ret = usb_autopm_get_interface(axdev->intf);
-	if (ret < 0)
-		return ret;
-
-	mutex_lock(&axdev->control);
-
-	mii_ethtool_sset(&axdev->mii, cmd);
-
-	mutex_unlock(&axdev->control);
-
-	usb_autopm_put_interface(axdev->intf);
-
-	return 0;
-}
-#else
 int ax_get_link_ksettings(struct net_device *netdev,
 			  struct ethtool_link_ksettings *cmd)
 {
@@ -172,7 +100,6 @@ int ax_get_link_ksettings(struct net_device *netdev,
 
 
 	if (axdev->chip_version >= AX_VERSION_AX88279) {
-#if KERNEL_VERSION(5, 0, 0) <= LINUX_VERSION_CODE
 		linkmode_mod_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
 			 cmd->link_modes.supported, 1);
 
@@ -183,16 +110,6 @@ int ax_get_link_ksettings(struct net_device *netdev,
 		linkmode_mod_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
 				 cmd->link_modes.lp_advertising,
 				 1);
-#else
-		__set_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
-			 cmd->link_modes.supported);
-
-		__set_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
-				 cmd->link_modes.advertising);
-
-		__set_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
-				 cmd->link_modes.lp_advertising);
-#endif
 		if (axdev->intr_link_info.eth_speed == ETHER_LINK_2500)
 			cmd->base.speed = SPEED_2500;
 	}
@@ -224,7 +141,6 @@ int ax_set_link_ksettings(struct net_device *netdev,
 
 	return 0;
 }
-#endif
 u32 ax_get_msglevel(struct net_device *netdev)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
@@ -658,11 +574,7 @@ int ax_write_cmd(struct ax_device *dev, u8 cmd, u16 value, u16 index, u16 size,
 	return ret;
 }
 
-#if KERNEL_VERSION(2, 6, 20) > LINUX_VERSION_CODE
-static void ax_async_write_callback(struct urb *urb, struct pt_regs *regs)
-#else
 static void ax_async_write_callback(struct urb *urb)
-#endif
 {
 	struct _async_cmd_handle *asyncdata = (typeof(asyncdata))urb->context;
 
@@ -1335,15 +1247,9 @@ static void ax_tx_bottom(struct ax_device *axdev, int index,
 }
 #ifdef ENABLE_TX_TASKLET
 /*ax_bottom_half only for tasklet single queue*/
-#if KERNEL_VERSION(5, 10, 0) > LINUX_VERSION_CODE
-static void ax_bottom_half(unsigned long t)
-{
-	struct ax_device *axdev = (struct ax_device *)t;
-#else
 static void ax_bottom_half(struct tasklet_struct *t)
 {
 	struct ax_device *axdev = from_tasklet(axdev, t, tx_tl[0]);
-#endif
 	if (test_bit(AX_UNPLUG, &axdev->flags) ||
 	    !test_bit(AX_ENABLE, &axdev->flags) ||
 	    !netif_carrier_ok(axdev->netdev))
@@ -1475,12 +1381,8 @@ static inline int __ax_rx_poll(struct ax_device *axdev, int budget)
 
 	if (work_done < budget) {
 #ifndef ENABLE_RX_TASKLET
-#if KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE
-		napi_complete_done(rx_napi, work_done);
-#else
 		if (!napi_complete_done(rx_napi, work_done))
 			return work_done;
-#endif
 #endif
 		if (!list_empty(&axdev->rx_done))
 #ifdef ENABLE_RX_TASKLET
@@ -1494,15 +1396,9 @@ static inline int __ax_rx_poll(struct ax_device *axdev, int budget)
 }
 
 #ifdef ENABLE_RX_TASKLET
-#if KERNEL_VERSION(5, 10, 0) > LINUX_VERSION_CODE
-static void ax_rx_poll(unsigned long t)
-{
-	struct ax_device *axdev = (struct ax_device *)t;
-#else
 static void ax_rx_poll(struct tasklet_struct *t)
 {
 	struct ax_device *axdev = from_tasklet(axdev, t, rx_tl);
-#endif
 	__ax_rx_poll(axdev, 256);
 }
 
@@ -1534,12 +1430,8 @@ static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi,
 	ax_tx_bottom(axdev, queue_index, budget, &work_done);
 	
 	if (work_done < budget) {
-#if KERNEL_VERSION(4, 10, 0) > LINUX_VERSION_CODE
-		napi_complete_done(tx_napi, 0);
-#else
 		if (!napi_complete_done(tx_napi, 0))
 			return 0;
-#endif
 		if (ax_check_tx_queue_not_empty(axdev, 
 			(axdev->tx_queue_num - 1)) >= 0 &&
 			!list_empty(&axdev->tx_free[queue_index]))
@@ -1572,11 +1464,7 @@ static void ax_drop_queued_tx(struct ax_device *axdev)
 	}
 }
 
-#if KERNEL_VERSION(5, 6, 0) <= LINUX_VERSION_CODE
 static void ax_tx_timeout(struct net_device *netdev, unsigned int txqueue)
-#else
-static void ax_tx_timeout(struct net_device *netdev)
-#endif
 {
 	struct ax_device *axdev = netdev_priv(netdev);
 
@@ -1858,23 +1746,14 @@ static void ax_disable(struct ax_device *axdev)
 	ax_stop_rx(axdev);
 }
 
-#if KERNEL_VERSION(2, 6, 39) <= LINUX_VERSION_CODE
 static int
-#if KERNEL_VERSION(3, 3, 0) <= LINUX_VERSION_CODE
 ax88179_set_features(struct net_device *net, netdev_features_t features)
-#else
-ax88179_set_features(struct net_device *net, u32 features)
-#endif
 {
 	struct ax_device *dev = netdev_priv(net);
 	u8 reg8 = 0;
 	int ret;
 
-#if KERNEL_VERSION(3, 3, 0) <= LINUX_VERSION_CODE
 	netdev_features_t changed = net->features ^ features;
-#else
-	u32 changed = net->features ^ features;
-#endif
 
 	if (test_bit(AX_UNPLUG, &dev->flags))
 		return -ENODEV;
@@ -1908,7 +1787,6 @@ ax88179_set_features(struct net_device *net, u32 features)
 	usb_autopm_put_interface(dev->intf);
 	return 0;
 }
-#endif
 
 static void ax_set_carrier(struct ax_device *axdev)
 {
@@ -2304,11 +2182,7 @@ static int ax88179_change_mtu(struct net_device *net, int new_mtu)
 	u8 reg8;
 
 	if (new_mtu <= 0 ||
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
 		new_mtu > net->max_mtu)
-#else
-		new_mtu > axdev->max_mtu)
-#endif
 		return -EINVAL;
 
 	net->mtu = new_mtu;
@@ -2347,13 +2221,8 @@ int ax_get_mac_pass(struct ax_device *axdev, u8 *mac)
 	unsigned long data_size = sizeof(struct mac_pass);
 	struct mac_pass macpass;
 	efi_status_t status;
-#if KERNEL_VERSION(5, 7, 0) <= LINUX_VERSION_CODE
 	if (!efi_rt_services_supported(EFI_RT_SUPPORTED_GET_VARIABLE))
 		return -EOPNOTSUPP;
-#else
-	if (!efi_enabled(EFI_RUNTIME_SERVICES))
-		return -EOPNOTSUPP;
-#endif
 	status = efi.get_variable(name, &guid, &attr, &data_size, &macpass);
 	if (status != EFI_SUCCESS) {
 		netdev_err(axdev->netdev, "Getting variable failed.(%ld)",
@@ -2382,18 +2251,7 @@ int ax_check_ether_addr(struct ax_device *axdev, struct sockaddr *p)
 	    !is_valid_ether_addr(addr) ||
 	    !memcmp(axdev->netdev->dev_addr, default_mac, ETH_ALEN) ||
 	    !memcmp(axdev->netdev->dev_addr, default_mac_178a, ETH_ALEN)) {
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 6, 0)
 		eth_random_addr(addr);
-#else
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(3, 4, 0)
-		eth_hw_addr_random(axdev->netdev);
-#else
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(2, 6, 36)
-		axdev->netdev->addr_assign_type |= NET_ADDR_RANDOM;
-#endif
-		random_ether_addr(addr);
-#endif		
-#endif
 
 		addr[0] = 0;
 		addr[1] = 0x0E;
@@ -2460,11 +2318,7 @@ static int ax_get_mac_address(struct ax_device *axdev)
 
 	ax_get_mac_pass(axdev, addr.sa_data);
 	
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 15, 0)
 	eth_hw_addr_set(netdev, addr.sa_data);	
-#else
-	memcpy(netdev->dev_addr, addr.sa_data, ETH_ALEN);
-#endif
 
 	memcpy(netdev->perm_addr, addr.sa_data, ETH_ALEN);
 
@@ -2543,11 +2397,7 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	}
 
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
-#if KERNEL_VERSION(5, 19, 0) <= LINUX_VERSION_CODE
 		netif_set_tso_max_size(netdev, AX88279A_MAX_MTU);
-#else
-		netif_set_gso_max_size(netdev, AX88279A_MAX_MTU);
-#endif
 		netdev->min_mtu = ETH_MIN_MTU;
 		netdev->max_mtu = AX88279A_MAX_MTU;
 	}
@@ -2562,42 +2412,21 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	/*TASKLET*/
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		for (i = 0; i < axdev->driver_info->tx_num; i++) {
-#if KERNEL_VERSION(5, 10, 0) > LINUX_VERSION_CODE
-			tasklet_init(&axdev->tx_tl[i], tx_work_func[i], 
-						(unsigned long) axdev);
-#else
 			tasklet_setup(&axdev->tx_tl[i], tx_work_func[i]);
-#endif
 			tasklet_disable(&axdev->tx_tl[i]);
 		}
 	} else {
-#if KERNEL_VERSION(5, 10, 0) > LINUX_VERSION_CODE
-		tasklet_init(&axdev->tx_tl[0], ax_bottom_half, (unsigned long) axdev);
-#else
 		tasklet_setup(&axdev->tx_tl[0], ax_bottom_half);
-#endif
 		tasklet_disable(&axdev->tx_tl[0]);
 	}
 #else
 	/*TX NAPI*/
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		for (i = 0; i < axdev->driver_info->tx_num; i++) {
-#if KERNEL_VERSION(5, 19, 0) <= LINUX_VERSION_CODE
-			netif_napi_add_weight(netdev, &axdev->tx_napi[i], tx_napi_func[i], 
-							axdev->driver_info->napi_weight);
-#else
-			netif_napi_add(netdev, &axdev->tx_napi[i], tx_napi_func[i], 
-							axdev->driver_info->napi_weight);
-#endif
+			netif_napi_add(netdev, &axdev->tx_napi[i], tx_napi_func[i]);
 		}
 	} else {
-#if KERNEL_VERSION(5, 19, 0) <= LINUX_VERSION_CODE
-		netif_napi_add_weight(netdev, &axdev->tx_napi[0], ax_tx_poll_q0, 
-						axdev->driver_info->napi_weight);
-#else
-		netif_napi_add(netdev, &axdev->tx_napi[0], ax_tx_poll_q0, 
-						axdev->driver_info->napi_weight);
-#endif
+		netif_napi_add(netdev, &axdev->tx_napi[0], ax_tx_poll_q0);
 	}
 
 #endif
@@ -2620,20 +2449,10 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	}
 
 #ifdef ENABLE_RX_TASKLET
-#if KERNEL_VERSION(5,10,0) > LINUX_VERSION_CODE
-	tasklet_init(&axdev->rx_tl, ax_rx_poll, (unsigned long) axdev);
-#else
 	tasklet_setup(&axdev->rx_tl, ax_rx_poll);
-#endif
 	tasklet_disable(&axdev->rx_tl);
 #else
-#if KERNEL_VERSION(5, 19, 0) <= LINUX_VERSION_CODE
-	netif_napi_add_weight(netdev, &axdev->rx_napi, ax_rx_poll, 
-					axdev->driver_info->napi_weight);
-#else
-	netif_napi_add(netdev, &axdev->rx_napi, ax_rx_poll, 
-					axdev->driver_info->napi_weight);
-#endif
+	netif_napi_add(netdev, &axdev->rx_napi, ax_rx_poll);
 #endif
 	ret = ax_get_mac_address(axdev);
 	if (ret < 0)
@@ -3001,30 +2820,39 @@ static int ax_reset_resume(struct usb_interface *intf)
 	return ax_resume(intf);
 }
 
-const struct net_device_ops ax88179_netdev_ops = {
-	.ndo_open				= ax_open,
-	.ndo_stop				= ax_close,
-#if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
-	.ndo_siocdevprivate		= ax88179_siocdevprivate,
-	.ndo_eth_ioctl			= ax88179_ioctl,
-#endif
-	.ndo_do_ioctl			= ax88179_ioctl,
-	.ndo_start_xmit			= ax_start_xmit,
-	.ndo_tx_timeout			= ax_tx_timeout,
-	.ndo_set_features		= ax88179_set_features,
-	.ndo_set_rx_mode		= ax88179_set_multicast,
-	.ndo_set_mac_address	= ax88179_set_mac_addr,
-	.ndo_change_mtu			= ax88179_change_mtu,
-	.ndo_validate_addr		= eth_validate_addr,
-};
+static int ax88179_set_mac_addr(struct net_device *netdev, void *p)
+{
+	struct ax_device *axdev = netdev_priv(netdev);
+	struct sockaddr *addr = p;
+	int ret;
+
+	if (!is_valid_ether_addr(addr->sa_data))
+		return -EADDRNOTAVAIL;
+
+	if (test_bit(AX_UNPLUG, &axdev->flags))
+		return -ENODEV;
+
+	ret = usb_autopm_get_interface(axdev->intf);
+	if (ret < 0)
+		return ret;
+
+	mutex_lock(&axdev->control);
+	ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX_NODE_ID, ETH_ALEN,
+			   ETH_ALEN, addr->sa_data);
+	if (ret >= 0) {
+		eth_hw_addr_set(netdev, addr->sa_data);
+	}
+	mutex_unlock(&axdev->control);
+	usb_autopm_put_interface(axdev->intf);
+
+	return ret < 0 ? ret : 0;
+}
 
 const struct net_device_ops ax88179a_netdev_ops = {
 	.ndo_open				= ax_open,
 	.ndo_stop				= ax_close,
-#if KERNEL_VERSION(5, 15, 0) <= LINUX_VERSION_CODE
 	.ndo_siocdevprivate		= ax88179a_siocdevprivate,
 	.ndo_eth_ioctl			= ax88179a_ioctl,
-#endif
 	.ndo_do_ioctl			= ax88179a_ioctl,
 	.ndo_start_xmit			= ax_start_xmit,
 	.ndo_tx_timeout			= ax_tx_timeout,
@@ -3052,22 +2880,6 @@ const struct net_device_ops ax88179a_netdev_ops = {
 
 static const struct usb_device_id ax_usb_table[] = {
 	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_179X, 0,
-			AX_BCDDEVICE_ID_179, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_178A, 0,
-			AX_BCDDEVICE_ID_178A, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_SITECOM, 0x0072, 0,
-			AX_BCDDEVICE_ID_179, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_LENOVO, 0x304b, 0,
-			AX_BCDDEVICE_ID_179, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_TOSHIBA, 0x0a13, 0,
-			AX_BCDDEVICE_ID_179, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_SAMSUNG, 0xa100, 0,
-			AX_BCDDEVICE_ID_179, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_DLINK, 0x4a00, 0,
-			AX_BCDDEVICE_ID_179, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_MAGIC_CONTROL, 0x0179, 0,
-			AX_BCDDEVICE_ID_179, ax88179_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_179X, 0,
 			AX_BCDDEVICE_ID_772D, ax88772d_info),
 	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_179X, 0,
 			AX_BCDDEVICE_ID_179A, ax88179a_info),
@@ -3091,14 +2903,9 @@ static struct usb_driver ax_usb_driver = {
 	.pre_reset					= ax_pre_reset,
 	.post_reset					= ax_post_reset,
 	.supports_autosuspend 		= 1,
-#if KERNEL_VERSION(3, 5, 0) <= LINUX_VERSION_CODE
 	.disable_hub_initiated_lpm 	= 1,
-#endif
 };
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0)
-module_usb_driver(ax_usb_driver);
-#else
 static int ax_usb_config_probe(struct usb_device *udev)
 {
 	int i;
@@ -3155,7 +2962,6 @@ static void __exit ax_usb_driver_exit(void)
 
 module_init(ax_usb_driver_init);
 module_exit(ax_usb_driver_exit);
-#endif
 
 MODULE_AUTHOR(DRIVER_AUTHOR);
 MODULE_DESCRIPTION(DRIVER_DESC);
