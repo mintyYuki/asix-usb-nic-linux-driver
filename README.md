@@ -50,10 +50,6 @@
 - **How it was built:** Built via vibecoding combined with my own brain, kernel debugging (`usbmon`, `ethtool`, `iperf3`, QEMU USB passthrough), and manual testing—using only Google AI models at the time of writing.
 
 ---
-
-This is the official **ASIX USB 3.2 / USB 2.0 to 2.5G/Gigabit/Fast Ethernet Linux driver** source for AX88279A, AX88279, AX88179B/A, AX88772E/D, and AX88178A controllers (module name: `ax_usb_nic.ko`), which is suitable for edge AI computers, Desktop/Notebook/POS, USB Ethernet dongles, docking stations, smart mobile device cradles, game consoles, smart camera/IP STB, 5G/LTE router/gateway, and smart home/office devices applications. 
-
----
 ## ASIX USB Ethernet ICs 
 - [ASIX USB Ethernet Chips](https://www.asix.com.tw/en/product/USBEthernet)
 
@@ -67,7 +63,6 @@ value.
 | **AX88279A** | `0B95:1790` | `0x0500` | USB 3.2 to 2.5G Ethernet Chips |
 | **AX88279**  | `0B95:1790` | `0x0400` | USB 3.2 to 2.5G Ethernet Chips |
 | **AX88179B, AX88179A** | `0B95:1790` | `0x0200` | USB 3.2 to Gigabit Ethernet Chips |
-| **AX88772E, AX88772D** | `0B95:1790` | `0x0300` | USB 2.0 to Fast Ethernet Chips |
 
 > **AX88179B** and **AX88772E** are newer silicon revisions of AX88179A / AX88772D
 > respectively; they enumerate under the same IDs and are handled by the same
@@ -88,12 +83,12 @@ The package also ships user-space programming utilities that support:
 ## Prerequisites
 
 - Linux kernel **7.0+** headers/sources installed and matching the running kernel.
-- Kernel built with USB host support (XHCI / EHCI / OHCI / UHCI).
+- Kernel built with USB host support (XHCI).
 
 ## Build
 
 ```sh
-make
+make -j$(nproc) LLVM=1
 ```
 
 On success, `ax_usb_nic.ko` is produced in the current directory.
