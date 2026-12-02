@@ -850,6 +850,7 @@ static int ax_usb_submit_intr_urb(struct urb *urb, gfp_t mem_flags)
 static void ax_intr_callback(struct urb *urb)
 {
 	struct ax_device *axdev;
+	struct ax_device_int_data event_data;
 	struct ax_device_int_data *event = NULL;
 	int status = urb->status;
 	int res;
@@ -900,7 +901,6 @@ static void ax_intr_callback(struct urb *urb)
 	}
 
 	{
-		struct ax_device_int_data event_data;
 		u64 raw_event = get_unaligned_le64(urb->transfer_buffer);
 
 		memcpy(&event_data, &raw_event, sizeof(event_data));
