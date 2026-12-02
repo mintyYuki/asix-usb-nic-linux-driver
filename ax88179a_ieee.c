@@ -333,13 +333,13 @@ static int scan_ax_device(struct ifreq *ifr, int inet_sock)
 			if (ioctl(inet_sock, AX_PRIVATE, ifr) < 0)
 				continue;
 
-			if (strncmp(ioctl_cmd.sig,
+			if (strncmp((const char *)ioctl_cmd.sig,
 				    AX88179A_DRV_NAME,
 				    strlen(AX88179A_DRV_NAME)) == 0) {
 				dev_exist = 1;
 				break;
 			}
-			if (strncmp(ioctl_cmd.sig, 
+			if (strncmp((const char *)ioctl_cmd.sig, 
 					AX88279A_DRV_NAME,
 			    	strlen(AX88279A_DRV_NAME)) == 0) {
 				dev_exist = 1;
@@ -365,11 +365,11 @@ static int scan_ax_device(struct ifreq *ifr, int inet_sock)
 			if (ioctl(inet_sock, AX_PRIVATE, ifr) < 0)
 				continue;
 
-			if (strncmp(ioctl_cmd.sig,
+			if (strncmp((const char *)ioctl_cmd.sig,
 				    AX88179A_DRV_NAME,
 				    strlen(AX88179A_DRV_NAME)) == 0)
 				break;
-			if (strncmp(ioctl_cmd.sig,
+			if (strncmp((const char *)ioctl_cmd.sig,
 				    AX88279A_DRV_NAME,
 				    strlen(AX88279A_DRV_NAME)) == 0)
 				break;

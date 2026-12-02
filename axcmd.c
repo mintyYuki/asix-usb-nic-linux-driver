@@ -126,6 +126,7 @@ static int help_func(struct ax_command_info *info)
 		}
 	}
 
+	return 0;
 }
 
 static int usbcommand_func(struct ax_command_info *info)
@@ -229,19 +230,19 @@ int main(int argc, char **argv)
 		if (ioctl(inet_sock, AX_PRIVATE, &ifr) < 0)
 			continue;
 
-		if (strncmp(ioctl_cmd.sig, AX88179_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88179_DRV_NAME,
 			    strlen(AX88179_DRV_NAME)) == 0) {
 			dev_exist = 1;
 			break;
 		}
 
-		if (strncmp(ioctl_cmd.sig, AX88179A_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88179A_DRV_NAME,
 			    strlen(AX88179A_DRV_NAME)) == 0) {
 			dev_exist = 1;
 			break;
 		}
 
-		if (strncmp(ioctl_cmd.sig, AX88279A_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88279A_DRV_NAME,
 			    strlen(AX88279A_DRV_NAME)) == 0) {
 			dev_exist = 1;
 			break;
@@ -267,15 +268,15 @@ int main(int argc, char **argv)
 		if (ioctl(inet_sock, AX_PRIVATE, &ifr) < 0)
 			continue;
 
-		if (strncmp(ioctl_cmd.sig, AX88179_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88179_DRV_NAME,
 			    strlen(AX88179_DRV_NAME)) == 0)
 			break;
 
-		if (strncmp(ioctl_cmd.sig, AX88179A_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88179A_DRV_NAME,
 			    strlen(AX88179A_DRV_NAME)) == 0)
 			break;
 		
-		if (strncmp(ioctl_cmd.sig, AX88279A_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88279A_DRV_NAME,
 			    strlen(AX88279A_DRV_NAME)) == 0)
 			break;
 	}

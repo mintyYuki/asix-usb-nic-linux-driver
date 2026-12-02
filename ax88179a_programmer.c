@@ -1777,6 +1777,7 @@ static int print_msg(char *cmd)
 			return -FAIL_INVALID_PARAMETER;
 		}
 	}
+	return 0;
 }
 
 static int __check_led_parameter(char *led)
@@ -2452,7 +2453,7 @@ static int scan_ax_device(struct ifreq *ifr, int inet_sock)
 			if (ioctl(inet_sock, AX_PRIVATE, ifr) < 0)
 				continue;
 
-			if (strncmp(ioctl_cmd.sig,
+			if (strncmp((const char *)ioctl_cmd.sig,
 				    AX88179A_DRV_NAME,
 				    strlen(AX88179A_DRV_NAME)) == 0) {
 				dev_exist = 1;
@@ -2482,7 +2483,7 @@ static int scan_ax_device(struct ifreq *ifr, int inet_sock)
 			if (ioctl(inet_sock, AX_PRIVATE, ifr) < 0)
 				continue;
 
-			if (strncmp(ioctl_cmd.sig,
+			if (strncmp((const char *)ioctl_cmd.sig,
 				    AX88179A_DRV_NAME,
 				    strlen(AX88179A_DRV_NAME)) == 0)
 				break;
@@ -2537,7 +2538,7 @@ static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock,
 			if (ioctl(inet_sock, AX_PRIVATE, ifr) < 0)
 				continue;
 
-			if (strncmp(ioctl_cmd.sig,
+			if (strncmp((const char *)ioctl_cmd.sig,
 				    AX88179A_DRV_NAME,
 				    strlen(AX88179A_DRV_NAME)) == 0) {
 				/*Check if the device already exists*/
@@ -2578,7 +2579,7 @@ static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock,
 			if (ioctl(inet_sock, AX_PRIVATE, ifr) < 0)
 				continue;
 
-			if (strncmp(ioctl_cmd.sig,
+			if (strncmp((const char *)ioctl_cmd.sig,
 				    AX88179A_DRV_NAME,
 				    strlen(AX88179A_DRV_NAME)) == 0) {
 

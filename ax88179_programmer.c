@@ -574,7 +574,7 @@ int main(int argc, char **argv)
 		if (ioctl(inet_sock, AX_PRIVATE, &ifr) < 0)
 			continue;
 
-		if (strncmp(ioctl_cmd.sig, AX88179_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88179_DRV_NAME,
 			    strlen(AX88179_DRV_NAME)) == 0) {
 			dev_exist = 1;
 			break;
@@ -605,7 +605,7 @@ int main(int argc, char **argv)
 		if (ioctl(inet_sock, AX_PRIVATE, &ifr) < 0)
 			continue;
 
-		if (strncmp(ioctl_cmd.sig, AX88179_DRV_NAME,
+		if (strncmp((const char *)ioctl_cmd.sig, AX88179_DRV_NAME,
 			    strlen(AX88179_DRV_NAME)) == 0)
 			break;
 	}
