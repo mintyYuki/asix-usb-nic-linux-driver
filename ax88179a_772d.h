@@ -261,9 +261,9 @@ struct _179a_tx_pkt_header {
 } __packed;
 #define AX88179A_TX_HEADER_SIZE	sizeof(struct _179a_tx_pkt_header)
 
-#define AX88179A_TX_HERDER_CHKSUM(len)  ((tx_hdr->length + \
-					(tx_hdr->length >> 8) + \
-					((tx_hdr->length >> 16) & 0x1F)) & 0x7F)
+#define AX88179A_TX_HEADER_CHKSUM(len)  (((len) + \
+				    ((len) >> 8) + \
+				    (((len) >> 16) & 0x1F)) & 0x7F)
 
 extern const struct net_device_ops ax88179a_netdev_ops;
 extern const struct driver_info ax88279a_info;

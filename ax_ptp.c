@@ -15,6 +15,7 @@
  * this program. If not, see <https://www.gnu.org/licenses/>.
  ******************************************************************************/
 #include "ax_main.h"
+#include <linux/unaligned.h>
 #include "ax_ptp.h"
 #include "ax88179a_772d.h"
 
@@ -1384,7 +1385,7 @@ int ax88179a_ptp_ts_read_cmd_async(struct ax_device *axdev)
 	return 0;
 }
 
-void ax_rx_get_timestamp(struct sk_buff *skb, u64 *pkt_hdr, u64 delay)
+void ax_rx_get_timestamp(struct sk_buff *skb, const void *ptp_data, u64 delay)
 {
 	struct skb_shared_hwtstamps *shhwtstamps = skb_hwtstamps(skb);
 	u64 timestamp_h, timestamp_l;
@@ -1393,8 +1394,8 @@ void ax_rx_get_timestamp(struct sk_buff *skb, u64 *pkt_hdr, u64 delay)
 	printk("%s\n", __func__);
 #endif
 
-	timestamp_l = *((u64 *)(++pkt_hdr));
-	timestamp_h = *((u64 *)(++pkt_hdr));
+	timestamp_l = get_unaligned_le64(ptp_data);
+	timestamp_h = get_unaligned_le64((const u8 *)ptp_data + 8);
 
 	timestamp_h <<= 32;
 	timestamp_h |= (timestamp_l >> 32) & 0xFFFFFFFF;

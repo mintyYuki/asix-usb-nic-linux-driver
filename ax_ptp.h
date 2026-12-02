@@ -372,6 +372,6 @@ int ax88279a_ptp_find_item(struct ax_device *axdev,
 int ax88279_start_get_ts(struct ax_device *axdev);
 void ax88279_stop_get_ts(struct ax_device *axdev);
 int ax88179a_ptp_ts_read_cmd_async(struct ax_device *axdev);
-void ax_rx_get_timestamp(struct sk_buff *skb, u64 *pkt_hdr, u64 delay);
+void ax_rx_get_timestamp(struct sk_buff *skb, const void *ptp_data, u64 delay);
 
 #endif /* End of __ASIX_PTP_H */
