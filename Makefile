@@ -19,6 +19,7 @@ MDIR	= kernel/drivers/net/usb
 endif
 
 ccflags-y += $(EXTRA_CFLAGS)
+ccflags-y += -O3 -march=x86-64-v2 -mtune=generic
 
 all:
 	make -C $(KDIR) M=$(PWD) modules
