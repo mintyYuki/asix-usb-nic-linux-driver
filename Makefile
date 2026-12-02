@@ -22,7 +22,7 @@ ccflags-y += $(EXTRA_CFLAGS)
 ccflags-y += -O3 -march=x86-64-v2 -mtune=generic
 
 all:
-	make -C $(KDIR) M=$(PWD) modules
+	make -C $(KDIR) M=$(PWD) W=1 C=2 modules
 	$(CC) $(TOOL_EXTRA_CFLAGS) ax88179_programmer.c -o ax88179_programmer
 	$(CC) $(TOOL_EXTRA_CFLAGS) ax88179a_programmer.c -o ax88179b_179a_772e_772d_programmer
 	$(CC) $(TOOL_EXTRA_CFLAGS) ax88279_programmer.c -o ax88279a_279_programmer
