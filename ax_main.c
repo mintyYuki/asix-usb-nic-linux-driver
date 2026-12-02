@@ -774,6 +774,62 @@ static void ax_read_bulk_callback(struct urb *urb)
 	ax_submit_rx(axdev, desc, GFP_ATOMIC);
 }
 
+static enum hrtimer_restart ax_tx_hrtimer_fn(struct hrtimer *timer)
+{
+	struct ax_device *axdev = container_of(timer, struct ax_device, tx_hrtimer[0]);
+	int index = timer - &axdev->tx_hrtimer[0];
+
+	if (index < 0 || index >= AX_TX_MAX_QUEUE_SIZE)
+		return HRTIMER_NORESTART;
+
+	if (!netif_carrier_ok(axdev->netdev) ||
+	    !test_bit(AX_ENABLE, &axdev->flags) ||
+	    test_bit(AX_UNPLUG, &axdev->flags))
+		return HRTIMER_NORESTART;
+
+	if (ax_check_tx_queue_not_empty(axdev, index) >= 0 &&
+	    !list_empty(&axdev->tx_free[index])) {
+#ifdef ENABLE_TX_TASKLET
+		tasklet_schedule(&axdev->tx_tl[index]);
+#else
+		napi_schedule(&axdev->tx_napi[index]);
+#endif
+	}
+
+	axdev->tx_hrtimer_fires++;
+	return HRTIMER_NORESTART;
+}
+
+static inline void ax_schedule_tx_coalesce(struct ax_device *axdev, u32 index, bool flush_now)
+{
+	u32 usecs = READ_ONCE(axdev->tx_coalesce_usecs);
+	u32 max_frames = READ_ONCE(axdev->tx_max_coalesced_frames);
+	u32 qlen = skb_queue_len(&axdev->tx_queue[index]);
+
+	if (flush_now || usecs == 0 || (max_frames > 0 && qlen >= max_frames)) {
+		if (usecs > 0 && max_frames > 0 && qlen >= max_frames)
+			axdev->tx_coalesce_flush_frames++;
+#ifdef ENABLE_TX_TASKLET
+		tasklet_schedule(&axdev->tx_tl[index]);
+#else
+		napi_schedule(&axdev->tx_napi[index]);
+#endif
+		return;
+	}
+
+	if (atomic_read(&axdev->tx_inflight[index]) > 0) {
+		axdev->tx_coalesce_defer_inflight++;
+		return;
+	}
+
+	axdev->tx_coalesce_defer_timer++;
+	if (!hrtimer_active(&axdev->tx_hrtimer[index])) {
+		hrtimer_start(&axdev->tx_hrtimer[index],
+			      ns_to_ktime((u64)usecs * NSEC_PER_USEC),
+			      HRTIMER_MODE_REL_PINNED);
+	}
+}
+
 void ax_write_bulk_callback(struct urb *urb)
 {
 	struct net_device_stats *stats;
@@ -814,6 +870,8 @@ void ax_write_bulk_callback(struct urb *urb)
 		stats->tx_bytes += desc->skb_len;
 	}
 
+	atomic_dec(&axdev->tx_inflight[desc->q_index]);
+
 	spin_lock(&axdev->tx_lock);
 	list_add_tail(&desc->list, &axdev->tx_free[desc->q_index]);
 	spin_unlock(&axdev->tx_lock);
@@ -828,11 +886,7 @@ void ax_write_bulk_callback(struct urb *urb)
 		return;
 
 	if (ax_check_tx_queue_not_empty(axdev, desc->q_index) >= 0)
-#ifdef ENABLE_TX_TASKLET
-		tasklet_schedule(&axdev->tx_tl[desc->q_index]);
-#else
-		napi_schedule(&axdev->tx_napi[desc->q_index]);
-#endif
+		ax_schedule_tx_coalesce(axdev, desc->q_index, false);
 }
 
 static int ax_usb_submit_intr_urb(struct urb *urb, gfp_t mem_flags)
@@ -1246,10 +1300,10 @@ static void ax_tx_bottom(struct ax_device *axdev, int index,
 				break;
 		}
 #endif
-	} while ((ret == 0 && 
-		!test_bit(AX_UNPLUG, &axdev->flags) &&
-	    test_bit(AX_ENABLE, &axdev->flags)) || 
-	    netif_carrier_ok(axdev->netdev));
+	} while (ret == 0 &&
+		 !test_bit(AX_UNPLUG, &axdev->flags) &&
+		 test_bit(AX_ENABLE, &axdev->flags) &&
+		 netif_carrier_ok(axdev->netdev));
 }
 #ifdef ENABLE_TX_TASKLET
 /*ax_bottom_half only for tasklet single queue*/
@@ -1384,6 +1438,9 @@ static inline int __ax_rx_poll(struct ax_device *axdev, int budget)
 	int work_done;
 
 	work_done = ax_rx_bottom(axdev, budget);
+	axdev->rx_napi_polls++;
+	if (work_done > axdev->rx_max_batch_pkts)
+		axdev->rx_max_batch_pkts = work_done;
 
 	if (work_done < budget) {
 #ifndef ENABLE_RX_TASKLET
@@ -1434,14 +1491,16 @@ static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi,
 	clear_bit(AX_SCHEDULE_NAPI_TX, &axdev->flags);
 
 	ax_tx_bottom(axdev, queue_index, budget, &work_done);
+	axdev->tx_napi_polls++;
+	if (work_done == 0)
+		axdev->tx_napi_empty_polls++;
 	
 	if (work_done < budget) {
-		if (!napi_complete_done(tx_napi, 0))
-			return 0;
-		if (ax_check_tx_queue_not_empty(axdev, 
-			(axdev->tx_queue_num - 1)) >= 0 &&
-			!list_empty(&axdev->tx_free[queue_index]))
-			napi_schedule(tx_napi);
+		if (!napi_complete_done(tx_napi, work_done))
+			return work_done;
+		if (ax_check_tx_queue_not_empty(axdev, queue_index) >= 0 &&
+		    !list_empty(&axdev->tx_free[queue_index]))
+			ax_schedule_tx_coalesce(axdev, queue_index, false);
 	}
 	return min(work_done, budget);
 }
@@ -1616,6 +1675,17 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 	netdev_tx_t ret = NETDEV_TX_OK;
 	u32 index = 0;
 
+	axdev->tx_xmit_calls++;
+	if (netdev_xmit_more())
+		axdev->tx_xmit_more_hints++;
+	if (skb_is_gso(skb)) {
+		axdev->tx_gso_pkts++;
+		if (skb->len > axdev->tx_gso_max_len)
+			axdev->tx_gso_max_len = skb->len;
+	} else {
+		axdev->tx_non_gso_pkts++;
+	}
+
 
 #ifdef ENABLE_QUEUE_PRIORITY
 	index = skb_get_queue_mapping(skb);
@@ -1634,6 +1704,7 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 	}
 #endif
 	if (skb_queue_len(&axdev->tx_queue[index]) >= axdev->tx_qlen) {
+		axdev->tx_queue_stops++;
 		if (axdev->chip_version == AX_VERSION_AX88279A)
 			netif_stop_subqueue(axdev->netdev, index);
 		else
@@ -1663,11 +1734,7 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 			schedule_delayed_work(&axdev->schedule, 0);
 		} else {
 			usb_mark_last_busy(axdev->udev);
-#ifdef ENABLE_TX_TASKLET
-			tasklet_schedule(&axdev->tx_tl[index]);
-#else
-			napi_schedule(&axdev->tx_napi[index]);
-#endif
+			ax_schedule_tx_coalesce(axdev, index, skb_is_gso(skb) || skb->len >= 4096);
 		}
 	}
 	
@@ -1842,12 +1909,14 @@ static void ax_set_carrier(struct ax_device *axdev)
 				ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 							AX_MEDIUM_STATUS_MODE, 1, 1, &reg8);
 			}			
-			for (i = 0; i < axdev->driver_info->tx_num; i++)
+			for (i = 0; i < axdev->driver_info->tx_num; i++) {
+				hrtimer_cancel(&axdev->tx_hrtimer[i]);
 #ifdef ENABLE_TX_TASKLET
 				tasklet_disable(&axdev->tx_tl[i]);
 #else
 				napi_disable(&axdev->tx_napi[i]);
 #endif
+			}
 #ifdef ENABLE_RX_TASKLET
 			tasklet_disable(&axdev->rx_tl);
 #else
@@ -2124,12 +2193,14 @@ static int ax_close(struct net_device *netdev)
 #endif
 	cancel_delayed_work_sync(&axdev->schedule);
 
-	for (i = 0; i < axdev->driver_info->tx_num; i++)
+	for (i = 0; i < axdev->driver_info->tx_num; i++) {
+		hrtimer_cancel(&axdev->tx_hrtimer[i]);
 #ifdef ENABLE_TX_TASKLET
 		tasklet_disable(&axdev->tx_tl[i]);
 #else
 		napi_disable(&axdev->tx_napi[i]);
 #endif
+	}
 
 	if (axdev->driver_info->stop)
 		axdev->driver_info->stop(axdev);
@@ -2430,6 +2501,12 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 
 #endif
 
+	for (i = 0; i < AX_TX_MAX_QUEUE_SIZE; i++) {
+		atomic_set(&axdev->tx_inflight[i], 0);
+		hrtimer_setup(&axdev->tx_hrtimer[i], ax_tx_hrtimer_fn,
+			      CLOCK_MONOTONIC, HRTIMER_MODE_REL_PINNED);
+	}
+
 	ret = info->bind(axdev);
 	if (ret) {
 		dev_err(&intf->dev, "Device initialization failed\n");
@@ -2544,12 +2621,14 @@ static int ax_pre_reset(struct usb_interface *intf)
 
 	clear_bit(AX_ENABLE, &axdev->flags);
 
-	for (i = 0; i < axdev->driver_info->tx_num; i++)
+	for (i = 0; i < axdev->driver_info->tx_num; i++) {
+		hrtimer_cancel(&axdev->tx_hrtimer[i]);
 #ifdef ENABLE_TX_TASKLET
 		tasklet_disable(&axdev->tx_tl[i]);
 #else
 		napi_disable(&axdev->tx_napi[i]);
 #endif
+	}
 
 	usb_kill_urb(axdev->intr_urb);
 #ifdef ENABLE_INT_POLLING
@@ -2700,12 +2779,14 @@ static int ax_system_suspend(struct ax_device *axdev)
 
 		clear_bit(AX_ENABLE, &axdev->flags);
 		usb_kill_urb(axdev->intr_urb);
-		for (i = 0; i < axdev->driver_info->tx_num; i++)
+		for (i = 0; i < axdev->driver_info->tx_num; i++) {
+			hrtimer_cancel(&axdev->tx_hrtimer[i]);
 #ifdef ENABLE_TX_TASKLET
 			tasklet_disable(&axdev->tx_tl[i]);
 #else
 			napi_disable(&axdev->tx_napi[i]);
 #endif
+		}
 #ifdef ENABLE_INT_POLLING
 		cancel_delayed_work_sync(&axdev->int_polling_work);
 #endif

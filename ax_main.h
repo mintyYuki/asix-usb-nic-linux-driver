@@ -33,12 +33,10 @@
 #include <linux/efi.h>
 #include <linux/crc32.h>
 #include <linux/time.h>
+#include <linux/hrtimer.h>
 #include <linux/random.h>
 #include "ax_config.h"
 #include "ax_ioctl.h"
-
-#define napi_alloc_skb(napi, length) 	netdev_alloc_skb_ip_align(netdev, length)
-#define napi_complete_done(n, d) 		napi_complete(n)
 
 typedef int (*_usb_read_function)(struct ax_device *dev, u8 cmd, u8 reqtype,
 				  u16 value, u16 index, void *data, u16 size);
@@ -594,6 +592,28 @@ struct ax_device {
 	u64				last_rx_packets;
 	u64				last_rx_bytes;
 	u8				adaptive_down_cnt;
+	u32				tx_coalesce_usecs;
+	u32				tx_max_coalesced_frames;
+	struct hrtimer			tx_hrtimer[AX_TX_MAX_QUEUE_SIZE];
+	atomic_t			tx_inflight[AX_TX_MAX_QUEUE_SIZE];
+	u64				tx_queue_stops;
+	u64				tx_hrtimer_fires;
+	u64				tx_xmit_calls;
+	u64				tx_xmit_more_hints;
+	u64				tx_gso_pkts;
+	u64				tx_non_gso_pkts;
+	u32				tx_gso_max_len;
+	u64				tx_urb_submits;
+	u64				tx_urb_bytes;
+	u64				tx_napi_polls;
+	u64				tx_napi_empty_polls;
+	u64				tx_coalesce_defer_inflight;
+	u64				tx_coalesce_defer_timer;
+	u64				tx_coalesce_flush_frames;
+	u32				tx_max_batch_pkts;
+	u32				tx_max_batch_bytes;
+	u64				rx_napi_polls;
+	u32				rx_max_batch_pkts;
 	bool 						tx_header_cksum;
 	unsigned char 				chip_version;
 	unsigned char 				sub_version;

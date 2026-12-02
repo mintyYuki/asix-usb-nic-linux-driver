@@ -172,6 +172,8 @@ static int ax88179a_get_coalesce(struct net_device *netdev,
 
 	coalesce->rx_coalesce_usecs = axdev->coalesce;
 	coalesce->use_adaptive_rx_coalesce = axdev->adaptive_rx;
+	coalesce->tx_coalesce_usecs = axdev->tx_coalesce_usecs;
+	coalesce->tx_max_coalesced_frames = axdev->tx_max_coalesced_frames;
 
 	return 0;
 }
@@ -243,6 +245,10 @@ static int ax88179a_set_coalesce(struct net_device *netdev,
 		ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
 			     2, 2, &timer);
 	}
+
+	WRITE_ONCE(axdev->tx_coalesce_usecs, coalesce->tx_coalesce_usecs);
+	WRITE_ONCE(axdev->tx_max_coalesced_frames,
+		   coalesce->tx_max_coalesced_frames ? coalesce->tx_max_coalesced_frames : 1);
 
 	usb_autopm_put_interface(axdev->intf);
 
@@ -318,12 +324,30 @@ static const char ax88179a_gstrings[][ETH_GSTRING_LEN] = {
 	"rx_length_errors",
 	"rx_crc_errors",
 	"rx_dropped",
-	"buikin_complete",
+	"bulkin_complete",
 	"bulkin_error",
 	"bulkout_complete",
 	"bulkout_error",
 	"bulkint_complete",
 	"bulkint_error",
+	"tx_queue_stops",
+	"tx_hrtimer_fires",
+	"tx_xmit_calls",
+	"tx_xmit_more_hints",
+	"tx_gso_pkts",
+	"tx_non_gso_pkts",
+	"tx_gso_max_len",
+	"tx_urb_submits",
+	"tx_urb_bytes",
+	"tx_napi_polls",
+	"tx_napi_empty_polls",
+	"tx_coalesce_defer_inflight",
+	"tx_coalesce_defer_timer",
+	"tx_coalesce_flush_frames",
+	"tx_max_batch_pkts",
+	"tx_max_batch_bytes",
+	"rx_napi_polls",
+	"rx_max_batch_pkts",
 #ifdef ENABLE_QUEUE_PRIORITY
 	"ep3_count",
 	"ep5_count",
@@ -370,6 +394,24 @@ void ax88179a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->bulkout_error;
 	*temp++ = axdev->bulkint_complete;
 	*temp++ = axdev->bulkint_error;
+	*temp++ = axdev->tx_queue_stops;
+	*temp++ = axdev->tx_hrtimer_fires;
+	*temp++ = axdev->tx_xmit_calls;
+	*temp++ = axdev->tx_xmit_more_hints;
+	*temp++ = axdev->tx_gso_pkts;
+	*temp++ = axdev->tx_non_gso_pkts;
+	*temp++ = axdev->tx_gso_max_len;
+	*temp++ = axdev->tx_urb_submits;
+	*temp++ = axdev->tx_urb_bytes;
+	*temp++ = axdev->tx_napi_polls;
+	*temp++ = axdev->tx_napi_empty_polls;
+	*temp++ = axdev->tx_coalesce_defer_inflight;
+	*temp++ = axdev->tx_coalesce_defer_timer;
+	*temp++ = axdev->tx_coalesce_flush_frames;
+	*temp++ = axdev->tx_max_batch_pkts;
+	*temp++ = axdev->tx_max_batch_bytes;
+	*temp++ = axdev->rx_napi_polls;
+	*temp++ = axdev->rx_max_batch_pkts;
 #ifdef ENABLE_QUEUE_PRIORITY
 	*temp++ = axdev->ep3_count;
 	*temp++ = axdev->ep5_count;
@@ -385,12 +427,30 @@ static const char ax88279a_gstrings[][ETH_GSTRING_LEN] = {
 	"rx_length_errors",
 	"rx_crc_errors",
 	"rx_dropped",
-	"buikin_complete",
+	"bulkin_complete",
 	"bulkin_error",
 	"bulkout_complete",
 	"bulkout_error",
 	"bulkint_complete",
 	"bulkint_error",
+	"tx_queue_stops",
+	"tx_hrtimer_fires",
+	"tx_xmit_calls",
+	"tx_xmit_more_hints",
+	"tx_gso_pkts",
+	"tx_non_gso_pkts",
+	"tx_gso_max_len",
+	"tx_urb_submits",
+	"tx_urb_bytes",
+	"tx_napi_polls",
+	"tx_napi_empty_polls",
+	"tx_coalesce_defer_inflight",
+	"tx_coalesce_defer_timer",
+	"tx_coalesce_flush_frames",
+	"tx_max_batch_pkts",
+	"tx_max_batch_bytes",
+	"rx_napi_polls",
+	"rx_max_batch_pkts",
 	"ep3_count",
 	"ep5_count",
 #ifndef ENABLE_QUEUE_PRIORITY
@@ -440,6 +500,24 @@ void ax88279a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->bulkout_error;
 	*temp++ = axdev->bulkint_complete;
 	*temp++ = axdev->bulkint_error;
+	*temp++ = axdev->tx_queue_stops;
+	*temp++ = axdev->tx_hrtimer_fires;
+	*temp++ = axdev->tx_xmit_calls;
+	*temp++ = axdev->tx_xmit_more_hints;
+	*temp++ = axdev->tx_gso_pkts;
+	*temp++ = axdev->tx_non_gso_pkts;
+	*temp++ = axdev->tx_gso_max_len;
+	*temp++ = axdev->tx_urb_submits;
+	*temp++ = axdev->tx_urb_bytes;
+	*temp++ = axdev->tx_napi_polls;
+	*temp++ = axdev->tx_napi_empty_polls;
+	*temp++ = axdev->tx_coalesce_defer_inflight;
+	*temp++ = axdev->tx_coalesce_defer_timer;
+	*temp++ = axdev->tx_coalesce_flush_frames;
+	*temp++ = axdev->tx_max_batch_pkts;
+	*temp++ = axdev->tx_max_batch_bytes;
+	*temp++ = axdev->rx_napi_polls;
+	*temp++ = axdev->rx_max_batch_pkts;
 	*temp++ = axdev->ep3_count;
 	*temp++ = axdev->ep5_count;
 #ifndef ENABLE_QUEUE_PRIORITY
@@ -487,7 +565,7 @@ static int ax88179a_set_wol_get_ts_info
 #endif
 
 static const struct ethtool_ops ax88179a_ethtool_ops = {
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX | ETHTOOL_COALESCE_TX_USECS | ETHTOOL_COALESCE_TX_MAX_FRAMES,
 	.get_drvinfo				= ax_get_drvinfo,
 	.get_link_ksettings 		= ax_get_link_ksettings,
 	.set_link_ksettings 		= ax_set_link_ksettings,
@@ -515,7 +593,7 @@ static const struct ethtool_ops ax88179a_ethtool_ops = {
 };
 
 static const struct ethtool_ops ax88279_ethtool_ops = {
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX | ETHTOOL_COALESCE_TX_USECS | ETHTOOL_COALESCE_TX_MAX_FRAMES,
 	.get_drvinfo				= ax_get_drvinfo,
 	.get_link_ksettings 		= ax_get_link_ksettings,
 	.set_link_ksettings 		= ax_set_link_ksettings,
@@ -541,7 +619,7 @@ static const struct ethtool_ops ax88279_ethtool_ops = {
 };
 
 static const struct ethtool_ops ax88279a_ethtool_ops = {
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX | ETHTOOL_COALESCE_TX_USECS | ETHTOOL_COALESCE_TX_MAX_FRAMES,
 	.get_drvinfo				= ax_get_drvinfo,
 	.get_link_ksettings 		= ax_get_link_ksettings,
 	.set_link_ksettings 		= ax_set_link_ksettings,
@@ -1558,6 +1636,8 @@ static int ax88179a_bind(struct ax_device *axdev)
 	axdev->tx_align_len = 8;
 	axdev->coalesce = 1;
 	axdev->adaptive_rx = true;
+	axdev->tx_coalesce_usecs = 100;
+	axdev->tx_max_coalesced_frames = 128;
 	INIT_DELAYED_WORK(&axdev->adaptive_rx_work, ax88179a_adaptive_rx_work);
 
 	if (axdev->chip_version == AX_VERSION_AX88279A)
@@ -1604,9 +1684,10 @@ static void ax88179a_unbind(struct ax_device *axdev)
 
 static int ax88179a_stop(struct ax_device *axdev)
 {
-	cancel_delayed_work_sync(&axdev->adaptive_rx_work);
 	u16 reg16;
 	int ret;
+
+	cancel_delayed_work_sync(&axdev->adaptive_rx_work);
 
 	reg16 = AX_RX_CTL_STOP;
 
@@ -3840,7 +3921,7 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 
 	netif_tx_lock(axdev->netdev);
 	if (netif_queue_stopped(axdev->netdev) &&
-	    skb_queue_len(tx_queue) < axdev->tx_qlen) {
+	    skb_queue_len(tx_queue) <= (axdev->tx_qlen >> 1)) {
 		netif_wake_queue(axdev->netdev);
 	}
 	netif_tx_unlock(axdev->netdev);
@@ -3854,9 +3935,25 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 			  desc->head, (int)(tx_data - (u8 *)desc->head),
 			  (usb_complete_t)ax_write_bulk_callback, desc);
 
-	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
-	if (ret < 0)
+	if (desc->skb_len == 0) {
 		usb_autopm_put_interface_async(axdev->intf);
+		return -1;
+	}
+
+	atomic_inc(&axdev->tx_inflight[desc->q_index]);
+	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
+	if (ret < 0) {
+		atomic_dec(&axdev->tx_inflight[desc->q_index]);
+		usb_autopm_put_interface_async(axdev->intf);
+		return ret;
+	}
+
+	axdev->tx_urb_submits++;
+	axdev->tx_urb_bytes += desc->urb->transfer_buffer_length;
+	if (desc->skb_num > axdev->tx_max_batch_pkts)
+		axdev->tx_max_batch_pkts = desc->skb_num;
+	if (desc->urb->transfer_buffer_length > axdev->tx_max_batch_bytes)
+		axdev->tx_max_batch_bytes = desc->urb->transfer_buffer_length;
 
 #ifdef ENABLE_QUEUE_PRIORITY
 	if (endpoint == 5)
@@ -3972,7 +4069,7 @@ static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 	netif_tx_lock(axdev->netdev);
 
 	if (__netif_subqueue_stopped(axdev->netdev, desc->q_index) &&
-	    skb_queue_len(tx_queue) < axdev->tx_qlen) {
+	    skb_queue_len(tx_queue) <= (axdev->tx_qlen >> 1)) {
 	    
 		netif_wake_subqueue(axdev->netdev, desc->q_index);
 
@@ -3993,9 +4090,12 @@ static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		return -1;
 	}
 
+	atomic_inc(&axdev->tx_inflight[desc->q_index]);
 	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
-	if (ret < 0)
+	if (ret < 0) {
+		atomic_dec(&axdev->tx_inflight[desc->q_index]);
 		usb_autopm_put_interface_async(axdev->intf);
+	}
 
 	if (endpoint == 3)
 		axdev->ep3_count++;
