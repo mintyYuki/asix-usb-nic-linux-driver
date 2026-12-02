@@ -907,7 +907,11 @@ int ax88179a_sw_reset(struct ax_device *axdev, struct _ax_ioctl_command *info)
 	if (!buf)
 		return -ENOMEM;
 
-	*((u32 *)buf) = 1;
+	{
+		u32 init_val = 1;
+
+		memcpy(buf, &init_val, sizeof(init_val));
+	}
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		ax_write_cmd(axdev, 0xE2, 0, 0, 0, NULL);
 	} else if (axdev->chip_version >= AX_VERSION_AX88279) {

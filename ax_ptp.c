@@ -1412,7 +1412,6 @@ static void ax88279_read_ts_callback(struct urb *urb)
 	struct net_device *netdev;
 	struct ax_device *axdev;
 	struct ax_ptp_cfg *ptp_cfg;
-	struct _279_ptp_info *temp_ptp_info;
 	int i, offset;
 #ifdef ENABLE_PTP_DEBUG
 	printk("%s\n", __func__);
@@ -1445,15 +1444,18 @@ static void ax88279_read_ts_callback(struct urb *urb)
 #ifdef ENABLE_PTP_DEBUG
 	printk("offset: %d", offset);
 #endif
-	temp_ptp_info = (struct _279_ptp_info *)&ptp_cfg->ep4_buf[offset];
 	for (i = 0; i < AX88179A_PTP_QUEUE_SIZE; i++) {
-		if (temp_ptp_info[i].status) {
+		struct _279_ptp_info entry;
+
+		memcpy(&entry, &ptp_cfg->ep4_buf[offset + i * AX88279_PTP_INFO_SIZE],
+		       sizeof(entry));
+		if (entry.status) {
 			memcpy(&ptp_cfg->_279_tx_ptp_info[ptp_cfg->ptp_tail++],
-				&temp_ptp_info[i], AX88279_PTP_INFO_SIZE);
+			       &entry, AX88279_PTP_INFO_SIZE);
 
 			if (ptp_cfg->ptp_tail == AX88179A_PTP_QUEUE_SIZE)
 				ptp_cfg->ptp_tail = 0;
-			
+
 			ptp_cfg->num_items++;
 		}
 	}
@@ -1468,7 +1470,6 @@ static void ax88279a_read_ts_callback(struct urb *urb)
 	struct net_device *netdev;
 	struct ax_device *axdev;
 	struct ax_ptp_cfg *ptp_cfg;
-	struct _279a_ptp_info *temp_ptp_info;
 	int i, offset;
 #ifdef ENABLE_PTP_DEBUG
 	printk("%s\n", __func__);
@@ -1497,21 +1498,26 @@ static void ax88279a_read_ts_callback(struct urb *urb)
 	}
 	offset = 0;
 
-	temp_ptp_info = (struct _279a_ptp_info *)&ptp_cfg->ep4_buf[offset];
-	for (i = 0; i < AX88279A_PTP_QUEUE_SIZE; i++) {
-		if (temp_ptp_info[i].status) {
-			memcpy(&ptp_cfg->_279a_tx_ptp_info[ptp_cfg->ptp_tail++],
-				&temp_ptp_info[i], AX88279A_PTP_INFO_SIZE);
+	{
+		struct _279a_ptp_info entry = { 0 };
 
-			if (ptp_cfg->ptp_tail == AX88279A_PTP_QUEUE_SIZE)
-				ptp_cfg->ptp_tail = 0;
-			
-			ptp_cfg->num_items++;
+		for (i = 0; i < AX88179A_PTP_QUEUE_SIZE; i++) {
+			memcpy(&entry, &ptp_cfg->ep4_buf[offset + i * AX88179A_PTP_INFO_SIZE],
+			       sizeof(entry));
+			if (entry.status) {
+				memcpy(&ptp_cfg->_279a_tx_ptp_info[ptp_cfg->ptp_tail++],
+				       &entry, AX88179A_PTP_INFO_SIZE);
+
+				if (ptp_cfg->ptp_tail == AX88179A_PTP_QUEUE_SIZE)
+					ptp_cfg->ptp_tail = 0;
+
+				ptp_cfg->num_items++;
+			}
 		}
-	}
 
-	if (temp_ptp_info[i].usr_id == 0)
-	ax_tx_timestamp(axdev);
+		if (entry.usr_id == 0)
+			ax_tx_timestamp(axdev);
+	}
 out:
 	axdev->ptp_cfg->ptp_func->ptp_submit_ts(axdev);
 }

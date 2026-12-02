@@ -15,6 +15,7 @@
  * this program. If not, see <https://www.gnu.org/licenses/>.
  ******************************************************************************/
 #include "ax_main.h"
+#include <linux/unaligned.h>
 #include "ax88179a_772d.h"
 #ifdef ENABLE_PTP_FUNC
 #include "ax_ptp.h"
@@ -496,13 +497,13 @@ int ax_read_cmd_nopm(struct ax_device *dev, u8 cmd, u16 value,
 
 		ret = __asix_read_cmd(dev, cmd, value, index, size, &buf, 1);
 		le16_to_cpus(&buf);
-		*((u16 *)data) = buf;
+		memcpy(data, &buf, sizeof(buf));
 	} else if (eflag && (size == 4)) {
 		u32 buf = 0;
 
 		ret = __asix_read_cmd(dev, cmd, value, index, size, &buf, 1);
 		le32_to_cpus(&buf);
-		*((u32 *)data) = buf;
+		memcpy(data, &buf, sizeof(buf));
 	} else {
 		ret = __asix_read_cmd(dev, cmd, value, index, size, data, 1);
 	}
@@ -518,7 +519,7 @@ int ax_write_cmd_nopm(struct ax_device *dev, u8 cmd, u16 value,
 	if (size == 2) {
 		u16 buf = 0;
 
-		buf = *((u16 *)data);
+		memcpy(&buf, data, sizeof(buf));
 		cpu_to_le16s(&buf);
 		ret = __asix_write_cmd(dev, cmd, value, index,
 					  size, &buf, 1);
@@ -540,13 +541,13 @@ int ax_read_cmd(struct ax_device *dev, u8 cmd, u16 value, u16 index, u16 size,
 
 		ret = __asix_read_cmd(dev, cmd, value, index, size, &buf, 0);
 		le16_to_cpus(&buf);
-		*((u16 *)data) = buf;
+		memcpy(data, &buf, sizeof(buf));
 	} else if (eflag && (size == 4)) {
 		u32 buf = 0;
 
 		ret = __asix_read_cmd(dev, cmd, value, index, size, &buf, 0);
 		le32_to_cpus(&buf);
-		*((u32 *)data) = buf;
+		memcpy(data, &buf, sizeof(buf));
 	} else {
 		ret = __asix_read_cmd(dev, cmd, value, index, size, data, 0);
 	}
@@ -562,7 +563,7 @@ int ax_write_cmd(struct ax_device *dev, u8 cmd, u16 value, u16 index, u16 size,
 	if (size == 2) {
 		u16 buf = 0;
 
-		buf = *((u16 *)data);
+		memcpy(&buf, data, sizeof(buf));
 		cpu_to_le16s(&buf);
 		ret = __asix_write_cmd(dev, cmd, value, index,
 					size, &buf, 0);
@@ -621,7 +622,7 @@ int ax_write_cmd_async(struct ax_device *axdev, u8 cmd, u16 value, u16 index,
 	asyncdata->axdev = axdev;
 
 	if (size == 2) {
-		asyncdata->rxctl = *((u16 *)data);
+		memcpy(&asyncdata->rxctl, data, sizeof(asyncdata->rxctl));
 		cpu_to_le16s(&asyncdata->rxctl);
 		buf = &asyncdata->rxctl;
 	} else {
@@ -898,8 +899,13 @@ static void ax_intr_callback(struct urb *urb)
 		goto resubmit;
 	}
 
-	event = urb->transfer_buffer;
-	le64_to_cpus((u64 *)event);
+	{
+		struct ax_device_int_data event_data;
+		u64 raw_event = get_unaligned_le64(urb->transfer_buffer);
+
+		memcpy(&event_data, &raw_event, sizeof(event_data));
+		event = &event_data;
+	}
 
 #ifndef ENABLE_INT_POLLING
 	axdev->link = event->link & AX_INT_PPLS_LINK;
