@@ -1610,10 +1610,6 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 	netdev_tx_t ret = NETDEV_TX_OK;
 	u32 index = 0;
 
-#ifdef ENABLE_LSO
-	u16 tci;
-	bool vlan;
-#endif
 
 #ifdef ENABLE_QUEUE_PRIORITY
 	index = skb_get_queue_mapping(skb);
@@ -1628,9 +1624,6 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 		lso_mss = get_lso_info(axdev, skb, &lso_tci);
 		if (lso_mss) {
 			skb_shinfo(skb)->gso_size = lso_mss;
-			tci = lso_tci;
-			if (tci)
-				vlan = true;
 		}
 	}
 #endif
@@ -2360,7 +2353,7 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 		return -ENODEV;
 	}
 
-	if (udev->descriptor.bcdDevice == AX_BCDDEVICE_ID_279A)
+	if (udev->descriptor.bcdDevice == cpu_to_le16(AX_BCDDEVICE_ID_279A))
 		netdev = alloc_etherdev_mqs(sizeof(struct ax_device), 
 						AX_TX_MAX_QUEUE_SIZE, 1);
 	else
