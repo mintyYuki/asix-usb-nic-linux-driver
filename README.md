@@ -18,6 +18,10 @@
     - **Medium-high bulk (`50–650 Mbps`):** `1600 µs`.
     - **Line-rate bulk (`>= 650 Mbps`):** `800 µs`.
   - Ramps up immediately (50 ms) on traffic spikes and uses 3-sample (150 ms) hysteresis on ramp-down. Manual override works via `ethtool -C <iface> adaptive-rx off rx-usecs <N>`.
+- **Configurable TX Coalescing & In-Flight Self-Clocking (`ethtool -C <iface> tx-usecs <N> tx-frames <M>`):**
+  - Adds per-queue `hrtimer` TX coalescing (default `100 µs` / `128` frames) with in-flight USB URB self-clocking (`tx_inflight`) so small non-GSO packets batch into multi-packet URBs instead of firing 1 URB per packet.
+  - Immediately flushes GSO superpackets (`skb_is_gso`) and large frames (`>= 4096` bytes) with `0 µs` timer delay so TCP TSO and UDP GSO (`UDP_SEGMENT`) hit full gigabit line rate.
+  - Exposes 18 granular TX/RX batching, GSO, and NAPI profiling counters in `ethtool -S <iface>` (`tx_urb_submits`, `tx_hrtimer_fires`, `tx_gso_pkts`, `tx_non_gso_pkts`, `tx_max_batch_pkts`, `tx_max_batch_bytes`, etc.).
 
 ### 2. Empirically Verified Offloads (`ethtool -k` & QEMU USB Passthrough Testing)
 - **Full Offload Suite Enabled by Default:** Enables `NETIF_F_HW_CSUM`, `TSO6`, `TSO_ECN`, `TSO_MANGLEID`, `GSO_ACCECN`, `RXCSUM`, `HIGHDMA`, `NTUPLE`, `RXHASH`, `GSO_ROBUST`, `GSO_PARTIAL`, `GRO_HW`, `GRO_FRAGLIST`, `GSO_FRAGLIST`, `GSO_IPXIP4/6`, `GSO_GRE`, `GSO_GRE_CSUM`, `GSO_UDP_TUNNEL`, `GSO_UDP_TUNNEL_CSUM`, `GSO_TUNNEL_REMCSUM`, `GSO_SCTP`, `SCTP_CRC`, `GSO_ESP`, `GSO_UDP_L4`, `HW_TC`, `RX_UDP_TUNNEL_PORT`, `LOOPBACK`, `HW_VLAN_STAG_TX/RX`, `RXALL`, plus `vlan_features`, `hw_enc_features`, `mpls_features`, and `mangleid_features`—yes, intentionally, just to flex `ethtool -k` output.
