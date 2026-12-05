@@ -110,9 +110,9 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 #define AX88772_MAX_TX					4
 #define AX88772_MAX_RX					4
 #ifdef ENABLE_LSO
-#define AX88179_BUF_TX_SIZE				(1000 * KB_SIZE)
+#define AX88179_BUF_TX_SIZE				(72 * KB_SIZE)
 #else
-#define AX88179_BUF_TX_SIZE				(81 * KB_SIZE)
+#define AX88179_BUF_TX_SIZE				(72 * KB_SIZE)
 #endif
 #define AX88772_BUF_TX_SIZE				(24 * KB_SIZE)
 #define TX_CASECADES_SIZE				(64 * KB_SIZE)
@@ -419,6 +419,8 @@ struct rx_desc {
 	struct ax_device 	*context;
 	void 				*buffer;
 	void				*head;
+	dma_addr_t			dma;
+	bool				is_coherent;
 #ifdef ENABLE_RX_PREEMPT 
 	struct frag_pkt 	fpkt[8192];
 #endif
@@ -447,6 +449,8 @@ struct tx_desc {
 	struct ax_device 	*context;
 	void 				*buffer;
 	void 				*head;
+	dma_addr_t			dma;
+	bool				is_coherent;
 	u32 				skb_num;
 	u32 				skb_len;
 	unsigned long 		flags;
