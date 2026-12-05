@@ -1073,14 +1073,28 @@ static void __int_polling_work(struct work_struct *work)
 				      msecs_to_jiffies(INT_POLLING_TIMER));
 }
 #endif
-static void *ax_alloc_buf_warn(struct net_device *netdev, size_t size, int node, const char *label)
+static void *ax_alloc_dma_buf(struct usb_device *udev, size_t size, int node,
+			      dma_addr_t *dma, bool *is_coherent)
 {
-	void *buf = kmalloc_node(size, GFP_KERNEL | __GFP_NOWARN, node);
-	if (!buf) {
-		netdev_warn(netdev, "ax_usb_nic: kmalloc_node(%zu) failed for %s (fragmented RAM), falling back to vmalloc\n", size, label);
-		buf = kmalloc_node(size, GFP_KERNEL | __GFP_RETRY_MAYFAIL, node);
+	void *buf = usb_alloc_coherent(udev, size, GFP_KERNEL | __GFP_NOWARN, dma);
+	if (buf) {
+		*is_coherent = true;
+		return buf;
 	}
-	return buf;
+	*is_coherent = false;
+	*dma = 0;
+	return kmalloc_node(size, GFP_KERNEL, node);
+}
+
+static void ax_free_dma_buf(struct usb_device *udev, size_t size, void *buf,
+			    dma_addr_t dma, bool is_coherent)
+{
+	if (!buf)
+		return;
+	if (is_coherent)
+		usb_free_coherent(udev, size, buf, dma);
+	else
+		kfree(buf);
 }
 
 static void ax_free_buffer(struct ax_device *axdev)
@@ -1091,19 +1105,27 @@ static void ax_free_buffer(struct ax_device *axdev)
 		usb_free_urb(axdev->rx_list[i].urb);
 		axdev->rx_list[i].urb = NULL;
 
-		kfree(axdev->rx_list[i].buffer);
+		ax_free_dma_buf(axdev->udev, axdev->rx_buf,
+				axdev->rx_list[i].buffer,
+				axdev->rx_list[i].dma,
+				axdev->rx_list[i].is_coherent);
 		axdev->rx_list[i].buffer = NULL;
 		axdev->rx_list[i].head = NULL;
+		axdev->rx_list[i].is_coherent = false;
 	}
-	
+
 	for (i = 0; i < axdev->driver_info->tx_num; i++) {
 		for (j = 0; j < axdev->tx_max; j++) {
 			usb_free_urb(axdev->tx_list[i][j].urb);
 			axdev->tx_list[i][j].urb = NULL;
 
-			kfree(axdev->tx_list[i][j].buffer);
+			ax_free_dma_buf(axdev->udev, axdev->tx_buf,
+					axdev->tx_list[i][j].buffer,
+					axdev->tx_list[i][j].dma,
+					axdev->tx_list[i][j].is_coherent);
 			axdev->tx_list[i][j].buffer = NULL;
 			axdev->tx_list[i][j].head = NULL;
+			axdev->tx_list[i][j].is_coherent = false;
 		}
 	}
 
@@ -1138,20 +1160,16 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 	skb_queue_head_init(&axdev->rx_queue);
 
 	for (i = 0; i < axdev->rx_max; i++) {
-		buf = ax_alloc_buf_warn(netdev, axdev->rx_buf, node, "rx");
+		dma_addr_t rx_dma = 0;
+		bool rx_coh = false;
+
+		buf = ax_alloc_dma_buf(axdev->udev, axdev->rx_buf, node, &rx_dma, &rx_coh);
 		if (!buf)
 			goto err1;
 
-		if (buf != __rx_buf_align(buf)) {
-			kfree(buf);
-			buf = ax_alloc_buf_warn(netdev, axdev->rx_buf + RX_ALIGN, node, "rx_align");
-			if (!buf)
-				goto err1;
-		}
-
 		urb = usb_alloc_urb(0, GFP_KERNEL);
 		if (!urb) {
-			kfree(buf);
+			ax_free_dma_buf(axdev->udev, axdev->rx_buf, buf, rx_dma, rx_coh);
 			goto err1;
 		}
 
@@ -1160,39 +1178,38 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 		axdev->rx_list[i].urb = urb;
 		axdev->rx_list[i].buffer = buf;
 		axdev->rx_list[i].head = __rx_buf_align(buf);
+		axdev->rx_list[i].dma = rx_dma + ((u8 *)axdev->rx_list[i].head - buf);
+		axdev->rx_list[i].is_coherent = rx_coh;
 	}
-	
+
 	for (i = 0; i < axdev->driver_info->tx_num; i++) {
 		for (j = 0; j < axdev->tx_max; j++) {
-			buf = ax_alloc_buf_warn(netdev, axdev->tx_buf, node, "tx");
+			dma_addr_t tx_dma = 0;
+			bool tx_coh = false;
+
+			buf = ax_alloc_dma_buf(axdev->udev, axdev->tx_buf, node, &tx_dma, &tx_coh);
 			if (!buf)
 				goto err1;
 
-			if (buf != __tx_buf_align(buf, axdev->tx_align_len)) {
-				kfree(buf);
-				buf = ax_alloc_buf_warn(netdev, axdev->tx_buf + axdev->tx_align_len, node, "tx_align");
-				if (!buf)
-					goto err1;
-			}
-
 			urb = usb_alloc_urb(0, GFP_KERNEL);
 			if (!urb) {
-				kfree(buf);
+				ax_free_dma_buf(axdev->udev, axdev->tx_buf, buf, tx_dma, tx_coh);
 				goto err1;
 			}
-	
+
 			INIT_LIST_HEAD(&axdev->tx_list[i][j].list);
 			axdev->tx_list[i][j].context = axdev;
 			axdev->tx_list[i][j].urb = urb;
 			axdev->tx_list[i][j].buffer = buf;
-			axdev->tx_list[i][j].head = __tx_buf_align(buf,
-								axdev->tx_align_len);
+			axdev->tx_list[i][j].head = __tx_buf_align(buf, axdev->tx_align_len);
+			axdev->tx_list[i][j].dma = tx_dma + ((u8 *)axdev->tx_list[i][j].head - buf);
+			axdev->tx_list[i][j].is_coherent = tx_coh;
 			axdev->tx_list[i][j].flags = 0;
 			axdev->tx_list[i][j].q_index = i;
 			list_add_tail(&axdev->tx_list[i][j].list, &axdev->tx_free[i]);
 		}
 	}
-	
+
 #ifdef ENABLE_RX_PREEMPT
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		axdev->pb = kmalloc(sizeof(struct pkt_buff), GFP_KERNEL);
@@ -1404,6 +1421,10 @@ static int ax_submit_rx(struct ax_device *dev,
 	usb_fill_bulk_urb(desc->urb, dev->udev, usb_rcvbulkpipe(dev->udev, 2),
 			  desc->head, dev->driver_info->buf_rx_size,
 			  (usb_complete_t)ax_read_bulk_callback, desc);
+	if (desc->is_coherent) {
+		desc->urb->transfer_dma = desc->dma;
+		desc->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
+	}
 
 	ret = usb_submit_urb(desc->urb, mem_flags);
 	if (ret == -ENODEV) {
@@ -1567,105 +1588,12 @@ static u16 ax_select_queue(struct net_device *netdev, struct sk_buff *skb,
 
 
 #ifdef ENABLE_LSO
-static unsigned char *get_raw_buff_data(struct ax_device *axdev,
-				    struct sk_buff *skb,
-					int didx, int *opts)
-{
-	u16 sport;
-	unsigned char *buff;
-	int idx = didx, off = 14, opts_off = 0;
-
-	if (skb_shinfo(skb)->nr_frags > 0) {
-		skb_frag_t *frag;
-		struct page *page;
-		void *mapped_page;
-
-		frag = &(skb_shinfo(skb)->frags[0]);
-		page = skb_frag_page(frag);
-		mapped_page = kmap_atomic(page);
-
-		buff = (unsigned char *)(mapped_page + skb_frag_off(frag));
-
-		switch (ntohs(skb->protocol)) {
-		case 0x0800:
-			*opts = ((buff[0] & IHL) == 0x0F) ? 1 : 0;
-			opts_off = 40;
-			break;
-		case 0x86DD:
-			*opts = ((buff[6] & NEXT_HDR) != 0x06) ? 1 : 0;
-			opts_off = 8;
-			break;
-		}
-
-		idx += (*opts) ? opts_off : 0;
-		sport = ((buff[idx]) << 8) | (buff[idx + 1]);
-
-		kunmap_atomic(mapped_page);
-    } else {
-		buff = skb->data;
-
-		switch (ntohs(skb->protocol)) {
-		case 0x0800:
-			*opts = ((buff[14] & IHL) == 0x0F) ? 1 : 0;
-			opts_off = 40;
-			break;
-		case 0x86DD:
-			*opts = ((buff[20] & NEXT_HDR) != 0x06) ? 1 : 0;
-			opts_off = 8;
-			break;
-		}
-
-		idx += (*opts) ? opts_off : 0;
-		sport = ((buff[idx + off]) << 8) | (buff[idx + off + 1]);
-	}
-
-	if (sport ^ 0x0BC3)
-		buff = NULL;
-
-	return buff;
-}
-
 static u16 get_lso_info(struct ax_device *axdev, struct sk_buff *skb,
 			u16 *lso_tci)
 {
-	unsigned char *buff;
-	int urg, win, opts;
-	u16 mss = 0, tci = 0;
+	*lso_tci = skb_vlan_tag_present(skb) ? skb_vlan_tag_get(skb) : 0;
 
-	switch (ntohs(skb->protocol)) {
-	case 0x0800:
-		buff = get_raw_buff_data(axdev, skb, 20, &opts);
-		if (!buff)
-			return 0;
-
-		urg = (skb_shinfo(skb)->nr_frags) ?
-			opts ? IPV4_URG_NON_LINEAR + 40 : IPV4_URG_NON_LINEAR :
-		    opts ? IPV4_URG_LINEAR + 40 : IPV4_URG_LINEAR;
-		win = (skb_shinfo(skb)->nr_frags) ?
-			opts ? IPV4_WIN_NON_LINEAR + 40 : IPV4_WIN_NON_LINEAR :
-			opts ? IPV4_WIN_LINEAR + 40 : IPV4_WIN_LINEAR;
-		mss = ((buff[urg]) << 8) | (buff[urg + 1]);
-		tci = ((buff[win]) << 8) | (buff[win + 1]);
-		break;
-	case 0x86DD:
-		buff = get_raw_buff_data(axdev, skb, 40, &opts);
-		if (!buff)
-			return 0;
-
-		urg = (skb_shinfo(skb)->nr_frags) ?
-			opts ? IPV6_URG_NON_LINEAR + 8 : IPV6_URG_NON_LINEAR :
-			opts ? IPV6_URG_LINEAR + 8 : IPV6_URG_LINEAR;
-		win = (skb_shinfo(skb)->nr_frags) ?
-			opts ? IPV6_WIN_NON_LINEAR + 8 : IPV6_WIN_NON_LINEAR :
-			opts ? IPV6_WIN_LINEAR + 8 : IPV6_WIN_LINEAR;
-		mss = ((buff[urg]) << 8) | (buff[urg + 1]);
-		tci = ((buff[win]) << 8) | (buff[win + 1]);
-		break;
-	}
-
-	*lso_tci = tci;
-
-	return mss;
+	return skb_shinfo(skb)->gso_size;
 }
 #endif
 
