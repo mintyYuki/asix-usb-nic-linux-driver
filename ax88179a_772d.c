@@ -3827,41 +3827,28 @@ find_next_rx:
 	}
 }
 
-static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
+static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
+				   struct sk_buff_head *tx_queue, int endpoint)
 {
-	struct sk_buff_head skb_head, *tx_queue;
+	struct sk_buff_head skb_head;
 	struct net_device_stats *stats = &axdev->netdev->stats;
-	int remain, ret, endpoint;
-	u8 *tx_data;
-#ifdef ENABLE_QUEUE_PRIORITY
-	endpoint = (desc->q_index == 1) ? 5 : 3;
-#else
-	endpoint = 3;
-#endif
-
-#ifdef ENABLE_QUEUE_PRIORITY
-	tx_queue = &axdev->tx_queue[desc->q_index];
-#else
-	tx_queue = axdev->tx_queue;
-#endif
+	u8 *tx_data = desc->head;
+	int remain = axdev->tx_casecade_size;
 
 	__skb_queue_head_init(&skb_head);
 	spin_lock(&tx_queue->lock);
 	skb_queue_splice_init(tx_queue, &skb_head);
 	spin_unlock(&tx_queue->lock);
 
-	tx_data = desc->head;
 	desc->skb_num = 0;
 	desc->skb_len = 0;
-	remain = axdev->tx_casecade_size;
 
 	while (remain >= (ETH_ZLEN + AX88179A_TX_HEADER_SIZE)) {
-		struct sk_buff *skb;
+		struct sk_buff *skb = __skb_dequeue(&skb_head);
 		struct _179a_tx_pkt_header tx_hdr = { 0 };
 		u64 raw_tx_hdr;
 		u16 tci = 0;
 
-		skb = __skb_dequeue(&skb_head);
 		if (!skb)
 			break;
 
@@ -3871,12 +3858,11 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 			break;
 		}
 
-		
 		tx_hdr.length = (skb->len & 0x1FFFFF);
 		tx_hdr.checksum = AX88179A_TX_HEADER_CHKSUM(tx_hdr.length);
 		tx_hdr.max_seg_size = skb_shinfo(skb)->gso_size;
 		if ((axdev->netdev->features & NETIF_F_HW_VLAN_CTAG_TX) &&
-			(vlan_get_tag(skb, &tci) >= 0)) {
+		    (vlan_get_tag(skb, &tci) >= 0)) {
 			tx_hdr.vlan_tag = 1;
 			tx_hdr.vlan_info = tci;
 		}
@@ -3886,6 +3872,7 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		tx_data += AX88179A_TX_HEADER_SIZE;
 
 		if (skb_copy_bits(skb, 0, tx_data, skb->len) < 0) {
+			tx_data -= AX88179A_TX_HEADER_SIZE;
 			stats->tx_dropped += skb_shinfo(skb)->gso_segs ?: 1;
 			dev_kfree_skb_any(skb);
 			continue;
@@ -3895,16 +3882,7 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 					 axdev->tx_align_len);
 		desc->skb_len += skb->len;
 		desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
-#ifdef ENABLE_PTP_FUNC
-		if (skb_shinfo(skb)->tx_flags & SKBTX_HW_TSTAMP) {
-			skb_queue_tail(&axdev->tx_timestamp, skb);
-			set_bit(AX_TX_TIMESTAMPS, &desc->flags);
-		} else {
-			dev_kfree_skb_any(skb);
-		}
-#else
 		dev_kfree_skb_any(skb);
-#endif
 
 		if (tx_hdr.max_seg_size)
 			break;
@@ -3919,6 +3897,36 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		spin_unlock(&tx_queue->lock);
 	}
 
+	if (desc->skb_len == 0)
+		return -1;
+
+	usb_fill_bulk_urb(desc->urb, axdev->udev,
+			  usb_sndbulkpipe(axdev->udev, endpoint),
+			  desc->head, (int)(tx_data - (u8 *)desc->head),
+			  (usb_complete_t)ax_write_bulk_callback, desc);
+	if (desc->is_coherent) {
+		desc->urb->transfer_dma = desc->dma;
+		desc->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
+	}
+
+	return 0;
+}
+
+static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
+{
+	struct sk_buff_head *tx_queue;
+	int ret, endpoint;
+
+#ifdef ENABLE_QUEUE_PRIORITY
+	endpoint = (desc->q_index == 1) ? 5 : 3;
+	tx_queue = &axdev->tx_queue[desc->q_index];
+#else
+	endpoint = 3;
+	tx_queue = axdev->tx_queue;
+#endif
+
+	ret = ax_fill_linear_tx_batch(axdev, desc, tx_queue, endpoint);
+
 	netif_tx_lock(axdev->netdev);
 	if (netif_queue_stopped(axdev->netdev) &&
 	    skb_queue_len(tx_queue) <= (axdev->tx_qlen >> 1)) {
@@ -3926,19 +3934,12 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 	}
 	netif_tx_unlock(axdev->netdev);
 
-	ret = usb_autopm_get_interface_async(axdev->intf);
 	if (ret < 0)
 		return ret;
 
-	usb_fill_bulk_urb(desc->urb, axdev->udev,
-			  usb_sndbulkpipe(axdev->udev, endpoint),
-			  desc->head, (int)(tx_data - (u8 *)desc->head),
-			  (usb_complete_t)ax_write_bulk_callback, desc);
-
-	if (desc->skb_len == 0) {
-		usb_autopm_put_interface_async(axdev->intf);
-		return -1;
-	}
+	ret = usb_autopm_get_interface_async(axdev->intf);
+	if (ret < 0)
+		return ret;
 
 	atomic_inc(&axdev->tx_inflight[desc->q_index]);
 	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
@@ -3967,128 +3968,27 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 
 static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 {
-	struct sk_buff_head skb_head, *tx_queue;
-	struct net_device_stats *stats = &axdev->netdev->stats;
-	int remain, ret, endpoint;
-	u8 *tx_data;
-#ifdef ENABLE_PTP_NORMAL_PKT 
-	static u8 sequence_id = 0;
-#endif
-	endpoint = desc->q_index * 2 + 3;
+	struct sk_buff_head *tx_queue;
+	int ret, endpoint;
 
+	endpoint = desc->q_index * 2 + 3;
 	tx_queue = &axdev->tx_queue[desc->q_index];
 
-	__skb_queue_head_init(&skb_head);
-	spin_lock(&tx_queue->lock);
-	skb_queue_splice_init(tx_queue, &skb_head);
-	spin_unlock(&tx_queue->lock);
-
-	tx_data = desc->head;
-	desc->skb_num = 0;
-	desc->skb_len = 0;
-	remain = axdev->tx_casecade_size;
-
-	while (remain >= (ETH_ZLEN + AX88179A_TX_HEADER_SIZE)) {
-		struct sk_buff *skb;
-		struct _179a_tx_pkt_header tx_hdr = { 0 };
-		u64 raw_tx_hdr;
-		u16 tci = 0;
-
-		skb = __skb_dequeue(&skb_head);
-		if (!skb)
-			break;
-
-		if ((skb->len + AX88179A_TX_HEADER_SIZE) > remain &&
-		    (skb_shinfo(skb)->gso_size == 0)) {
-			__skb_queue_head(&skb_head, skb);
-			break;
-		}
-
-		
-		tx_hdr.length = (skb->len & 0x1FFFFF);
-		tx_hdr.checksum = AX88179A_TX_HEADER_CHKSUM(tx_hdr.length);
-#ifndef ENABLE_PTP_NORMAL_PKT 
-		tx_hdr.max_seg_size = skb_shinfo(skb)->gso_size;
-#endif
-
-		if ((axdev->netdev->features & NETIF_F_HW_VLAN_CTAG_TX) &&
-			(vlan_get_tag(skb, &tci) >= 0)) {
-			tx_hdr.vlan_tag = 1;
-			tx_hdr.vlan_info = tci;
-		}
-
-		memcpy(&raw_tx_hdr, &tx_hdr, sizeof(raw_tx_hdr));
-		put_unaligned_le64(raw_tx_hdr, tx_data);
-		tx_data += AX88179A_TX_HEADER_SIZE;
-
-		if (skb_copy_bits(skb, 0, tx_data, skb->len) < 0) {
-			stats->tx_dropped += skb_shinfo(skb)->gso_segs ?: 1;
-			dev_kfree_skb_any(skb);
-			continue;
-		}
-
-		tx_data = __tx_buf_align((void *)(tx_data + skb->len),
-					 axdev->tx_align_len);
-		desc->skb_len += skb->len;
-		desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
-#ifdef ENABLE_PTP_FUNC
-		if (skb_shinfo(skb)->tx_flags & SKBTX_HW_TSTAMP) {
-			skb_queue_tail(&axdev->tx_timestamp, skb);
-			set_bit(AX_TX_TIMESTAMPS, &desc->flags);
-		} else {
-#ifdef ENABLE_PTP_NORMAL_PKT 
-			tx_hdr.normal_pkt_enable = 1;
-			tx_hdr.normal_pkt_index = sequence_id;
-
-			if (sequence_id == 0)
-				sequence_id = 1;
-			else
-				sequence_id++;
-#endif
-			dev_kfree_skb_any(skb);
-		}
-#else
-		dev_kfree_skb_any(skb);
-#endif
-
-#ifndef ENABLE_PTP_NORMAL_PKT 
-		if (tx_hdr.max_seg_size)
-			break;
-#endif
-
-		remain = axdev->tx_casecade_size -
-			 (int)((void *)tx_data - desc->head);
-	}
-
-	if (!skb_queue_empty(&skb_head)) {
-		spin_lock(&tx_queue->lock);
-		skb_queue_splice(&skb_head, tx_queue);
-		spin_unlock(&tx_queue->lock);
-	}
+	ret = ax_fill_linear_tx_batch(axdev, desc, tx_queue, endpoint);
 
 	netif_tx_lock(axdev->netdev);
-
 	if (__netif_subqueue_stopped(axdev->netdev, desc->q_index) &&
 	    skb_queue_len(tx_queue) <= (axdev->tx_qlen >> 1)) {
-	    
 		netif_wake_subqueue(axdev->netdev, desc->q_index);
-
 	}
 	netif_tx_unlock(axdev->netdev);
+
+	if (ret < 0)
+		return ret;
 
 	ret = usb_autopm_get_interface_async(axdev->intf);
 	if (ret < 0)
 		return ret;
-
-	usb_fill_bulk_urb(desc->urb, axdev->udev,
-			  usb_sndbulkpipe(axdev->udev, endpoint),
-			  desc->head, (int)(tx_data - (u8 *)desc->head),
-			  (usb_complete_t)ax_write_bulk_callback, desc);
-
-	if (desc->skb_len == 0) {
-		usb_autopm_put_interface_async(axdev->intf);
-		return -1;
-	}
 
 	atomic_inc(&axdev->tx_inflight[desc->q_index]);
 	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
@@ -4106,10 +4006,9 @@ static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		axdev->ep7_count++;
 	else if (endpoint == 9)
 		axdev->ep9_count++;
-	axdev->ep_total_count++;
 #endif
 
-	return 0;
+	return ret;
 }
 
 static int ax88179a_system_suspend(struct ax_device *axdev)
