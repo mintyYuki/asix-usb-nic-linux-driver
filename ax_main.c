@@ -1134,6 +1134,10 @@ static void ax_free_buffer(struct ax_device *axdev)
 
 	kfree(axdev->intr_buff);
 	axdev->intr_buff = NULL;
+#ifdef ENABLE_RX_PREEMPT
+	kfree(axdev->pb);
+	axdev->pb = NULL;
+#endif
 }
 
 static int ax_alloc_buffer(struct ax_device *axdev)
@@ -1212,7 +1216,9 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 
 #ifdef ENABLE_RX_PREEMPT
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
-		axdev->pb = kmalloc(sizeof(struct pkt_buff), GFP_KERNEL);
+		axdev->pb = kzalloc(sizeof(struct pkt_buff), GFP_KERNEL);
+		if (!axdev->pb)
+			goto err1;
 		axdev->pb->index = 0;
 		axdev->pb->len = 0;
 		axdev->pb->head = NULL;

@@ -3429,7 +3429,7 @@ static unsigned char *ax_reassemble_skb(struct pkt_buff *pb)
     int data_len = 0;
     unsigned char *buffer, *buf_ptr;
 
-    buffer = kmalloc(pb->total_len, GFP_KERNEL);
+    buffer = kmalloc(pb->total_len, GFP_ATOMIC);
     if (!buffer) {
         kfree(buffer);
         goto next;
