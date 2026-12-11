@@ -172,8 +172,6 @@ static int ax88179a_get_coalesce(struct net_device *netdev,
 
 	coalesce->rx_coalesce_usecs = axdev->coalesce;
 	coalesce->use_adaptive_rx_coalesce = axdev->adaptive_rx;
-	coalesce->tx_coalesce_usecs = axdev->tx_coalesce_usecs;
-	coalesce->tx_max_coalesced_frames = axdev->tx_max_coalesced_frames;
 
 	return 0;
 }
@@ -245,10 +243,6 @@ static int ax88179a_set_coalesce(struct net_device *netdev,
 		ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
 			     2, 2, &timer);
 	}
-
-	WRITE_ONCE(axdev->tx_coalesce_usecs, coalesce->tx_coalesce_usecs);
-	WRITE_ONCE(axdev->tx_max_coalesced_frames,
-		   coalesce->tx_max_coalesced_frames ? coalesce->tx_max_coalesced_frames : 1);
 
 	usb_autopm_put_interface(axdev->intf);
 
@@ -331,7 +325,6 @@ static const char ax88179a_gstrings[][ETH_GSTRING_LEN] = {
 	"bulkint_complete",
 	"bulkint_error",
 	"tx_queue_stops",
-	"tx_hrtimer_fires",
 	"tx_xmit_calls",
 	"tx_xmit_more_hints",
 	"tx_gso_pkts",
@@ -341,13 +334,12 @@ static const char ax88179a_gstrings[][ETH_GSTRING_LEN] = {
 	"tx_urb_bytes",
 	"tx_napi_polls",
 	"tx_napi_empty_polls",
-	"tx_coalesce_defer_inflight",
-	"tx_coalesce_defer_timer",
-	"tx_coalesce_flush_frames",
 	"tx_max_batch_pkts",
 	"tx_max_batch_bytes",
 	"rx_napi_polls",
 	"rx_max_batch_pkts",
+	"tx_single_skb_batches",
+	"tx_multi_skb_batches",
 #ifdef ENABLE_QUEUE_PRIORITY
 	"ep3_count",
 	"ep5_count",
@@ -395,7 +387,6 @@ void ax88179a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->bulkint_complete;
 	*temp++ = axdev->bulkint_error;
 	*temp++ = axdev->tx_queue_stops;
-	*temp++ = axdev->tx_hrtimer_fires;
 	*temp++ = axdev->tx_xmit_calls;
 	*temp++ = axdev->tx_xmit_more_hints;
 	*temp++ = axdev->tx_gso_pkts;
@@ -405,13 +396,12 @@ void ax88179a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->tx_urb_bytes;
 	*temp++ = axdev->tx_napi_polls;
 	*temp++ = axdev->tx_napi_empty_polls;
-	*temp++ = axdev->tx_coalesce_defer_inflight;
-	*temp++ = axdev->tx_coalesce_defer_timer;
-	*temp++ = axdev->tx_coalesce_flush_frames;
 	*temp++ = axdev->tx_max_batch_pkts;
 	*temp++ = axdev->tx_max_batch_bytes;
 	*temp++ = axdev->rx_napi_polls;
 	*temp++ = axdev->rx_max_batch_pkts;
+	*temp++ = axdev->tx_single_skb_batches;
+	*temp++ = axdev->tx_multi_skb_batches;
 #ifdef ENABLE_QUEUE_PRIORITY
 	*temp++ = axdev->ep3_count;
 	*temp++ = axdev->ep5_count;
@@ -434,7 +424,6 @@ static const char ax88279a_gstrings[][ETH_GSTRING_LEN] = {
 	"bulkint_complete",
 	"bulkint_error",
 	"tx_queue_stops",
-	"tx_hrtimer_fires",
 	"tx_xmit_calls",
 	"tx_xmit_more_hints",
 	"tx_gso_pkts",
@@ -444,9 +433,6 @@ static const char ax88279a_gstrings[][ETH_GSTRING_LEN] = {
 	"tx_urb_bytes",
 	"tx_napi_polls",
 	"tx_napi_empty_polls",
-	"tx_coalesce_defer_inflight",
-	"tx_coalesce_defer_timer",
-	"tx_coalesce_flush_frames",
 	"tx_max_batch_pkts",
 	"tx_max_batch_bytes",
 	"rx_napi_polls",
@@ -501,7 +487,6 @@ void ax88279a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->bulkint_complete;
 	*temp++ = axdev->bulkint_error;
 	*temp++ = axdev->tx_queue_stops;
-	*temp++ = axdev->tx_hrtimer_fires;
 	*temp++ = axdev->tx_xmit_calls;
 	*temp++ = axdev->tx_xmit_more_hints;
 	*temp++ = axdev->tx_gso_pkts;
@@ -511,9 +496,6 @@ void ax88279a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->tx_urb_bytes;
 	*temp++ = axdev->tx_napi_polls;
 	*temp++ = axdev->tx_napi_empty_polls;
-	*temp++ = axdev->tx_coalesce_defer_inflight;
-	*temp++ = axdev->tx_coalesce_defer_timer;
-	*temp++ = axdev->tx_coalesce_flush_frames;
 	*temp++ = axdev->tx_max_batch_pkts;
 	*temp++ = axdev->tx_max_batch_bytes;
 	*temp++ = axdev->rx_napi_polls;
@@ -565,7 +547,7 @@ static int ax88179a_set_wol_get_ts_info
 #endif
 
 static const struct ethtool_ops ax88179a_ethtool_ops = {
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX | ETHTOOL_COALESCE_TX_USECS | ETHTOOL_COALESCE_TX_MAX_FRAMES,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
 	.get_drvinfo				= ax_get_drvinfo,
 	.get_link_ksettings 		= ax_get_link_ksettings,
 	.set_link_ksettings 		= ax_set_link_ksettings,
@@ -593,7 +575,7 @@ static const struct ethtool_ops ax88179a_ethtool_ops = {
 };
 
 static const struct ethtool_ops ax88279_ethtool_ops = {
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX | ETHTOOL_COALESCE_TX_USECS | ETHTOOL_COALESCE_TX_MAX_FRAMES,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
 	.get_drvinfo				= ax_get_drvinfo,
 	.get_link_ksettings 		= ax_get_link_ksettings,
 	.set_link_ksettings 		= ax_set_link_ksettings,
@@ -619,7 +601,7 @@ static const struct ethtool_ops ax88279_ethtool_ops = {
 };
 
 static const struct ethtool_ops ax88279a_ethtool_ops = {
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX | ETHTOOL_COALESCE_TX_USECS | ETHTOOL_COALESCE_TX_MAX_FRAMES,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
 	.get_drvinfo				= ax_get_drvinfo,
 	.get_link_ksettings 		= ax_get_link_ksettings,
 	.set_link_ksettings 		= ax_set_link_ksettings,
@@ -1610,18 +1592,18 @@ static int ax88179a_bind(struct ax_device *axdev)
 #ifdef ENABLE_LSO
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		axdev->tx_casecade_size = axdev->tx_buf - (1 * KB_SIZE);
-		axdev->gso_max_size = TX_CASECADES_SIZE;
+		axdev->gso_max_size = min_t(u32, TX_CASECADES_SIZE, axdev->tx_casecade_size) - AX88179A_TX_HEADER_SIZE;
 	} else {
 		axdev->tx_casecade_size = (TX_CASECADES_SIZE >= axdev->tx_buf) ? 
 	                          	  (axdev->tx_buf - (1 * KB_SIZE)) 	   : 
 							  	  (TX_CASECADES_SIZE);
-		axdev->gso_max_size = axdev->tx_casecade_size;
+		axdev->gso_max_size = axdev->tx_casecade_size - AX88179A_TX_HEADER_SIZE;
 	}
 #else
 	axdev->tx_casecade_size = (TX_CASECADES_SIZE >= axdev->tx_buf) ? 
 	                          (axdev->tx_buf - (1 * KB_SIZE)) 	   : 
 							  (TX_CASECADES_SIZE);
-	axdev->gso_max_size = axdev->tx_casecade_size;
+	axdev->gso_max_size = axdev->tx_casecade_size - AX88179A_TX_HEADER_SIZE;
 #endif
 
 	axdev->mii.supports_gmii = true;
@@ -1636,8 +1618,6 @@ static int ax88179a_bind(struct ax_device *axdev)
 	axdev->tx_align_len = 8;
 	axdev->coalesce = 1;
 	axdev->adaptive_rx = true;
-	axdev->tx_coalesce_usecs = 100;
-	axdev->tx_max_coalesced_frames = 128;
 	INIT_DELAYED_WORK(&axdev->adaptive_rx_work, ax88179a_adaptive_rx_work);
 
 	if (axdev->chip_version == AX_VERSION_AX88279A)
@@ -3852,8 +3832,7 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 		if (!skb)
 			break;
 
-		if ((skb->len + AX88179A_TX_HEADER_SIZE) > remain &&
-		    (skb_shinfo(skb)->gso_size == 0)) {
+		if ((skb->len + AX88179A_TX_HEADER_SIZE) > remain) {
 			__skb_queue_head(&skb_head, skb);
 			break;
 		}
@@ -3871,12 +3850,13 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 		put_unaligned_le64(raw_tx_hdr, tx_data);
 		tx_data += AX88179A_TX_HEADER_SIZE;
 
-		if (skb_copy_bits(skb, 0, tx_data, skb->len) < 0) {
+		if (skb_is_nonlinear(skb) && skb_linearize(skb) < 0) {
 			tx_data -= AX88179A_TX_HEADER_SIZE;
 			stats->tx_dropped += skb_shinfo(skb)->gso_segs ?: 1;
 			dev_kfree_skb_any(skb);
 			continue;
 		}
+		memcpy(tx_data, skb->data, skb->len);
 
 		tx_data = __tx_buf_align((void *)(tx_data + skb->len),
 					 axdev->tx_align_len);
@@ -3884,12 +3864,14 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 		desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
 		dev_kfree_skb_any(skb);
 
-		if (tx_hdr.max_seg_size)
-			break;
-
 		remain = axdev->tx_casecade_size -
 			 (int)((void *)tx_data - desc->head);
 	}
+
+	if (desc->skb_num == 1)
+		axdev->tx_single_skb_batches++;
+	else if (desc->skb_num > 1)
+		axdev->tx_multi_skb_batches++;
 
 	if (!skb_queue_empty(&skb_head)) {
 		spin_lock(&tx_queue->lock);

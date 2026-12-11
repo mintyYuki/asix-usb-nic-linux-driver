@@ -596,12 +596,8 @@ struct ax_device {
 	u64				last_rx_packets;
 	u64				last_rx_bytes;
 	u8				adaptive_down_cnt;
-	u32				tx_coalesce_usecs;
-	u32				tx_max_coalesced_frames;
-	struct hrtimer			tx_hrtimer[AX_TX_MAX_QUEUE_SIZE];
 	atomic_t			tx_inflight[AX_TX_MAX_QUEUE_SIZE];
 	u64				tx_queue_stops;
-	u64				tx_hrtimer_fires;
 	u64				tx_xmit_calls;
 	u64				tx_xmit_more_hints;
 	u64				tx_gso_pkts;
@@ -611,13 +607,12 @@ struct ax_device {
 	u64				tx_urb_bytes;
 	u64				tx_napi_polls;
 	u64				tx_napi_empty_polls;
-	u64				tx_coalesce_defer_inflight;
-	u64				tx_coalesce_defer_timer;
-	u64				tx_coalesce_flush_frames;
 	u32				tx_max_batch_pkts;
 	u32				tx_max_batch_bytes;
 	u64				rx_napi_polls;
 	u32				rx_max_batch_pkts;
+	u64				tx_single_skb_batches;
+	u64				tx_multi_skb_batches;
 	bool 						tx_header_cksum;
 	unsigned char 				chip_version;
 	unsigned char 				sub_version;
