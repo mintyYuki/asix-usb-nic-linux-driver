@@ -774,7 +774,7 @@ static void ax_read_bulk_callback(struct urb *urb)
 	ax_submit_rx(axdev, desc, GFP_ATOMIC);
 }
 
-static inline void ax_schedule_tx_coalesce(struct ax_device *axdev, u32 index)
+static inline void ax_schedule_tx(struct ax_device *axdev, u32 index)
 {
 #ifdef ENABLE_TX_TASKLET
 	tasklet_schedule(&axdev->tx_tl[index]);
@@ -839,7 +839,7 @@ void ax_write_bulk_callback(struct urb *urb)
 		return;
 
 	if (ax_check_tx_queue_not_empty(axdev, desc->q_index) >= 0)
-		ax_schedule_tx_coalesce(axdev, desc->q_index);
+		ax_schedule_tx(axdev, desc->q_index);
 }
 
 static int ax_usb_submit_intr_urb(struct urb *urb, gfp_t mem_flags)
@@ -1481,7 +1481,7 @@ static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi,
 			return work_done;
 		if (ax_check_tx_queue_not_empty(axdev, queue_index) >= 0 &&
 		    !list_empty(&axdev->tx_free[queue_index]))
-			ax_schedule_tx_coalesce(axdev, queue_index);
+			ax_schedule_tx(axdev, queue_index);
 	}
 	return min(work_done, budget);
 }
@@ -1622,7 +1622,7 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 			schedule_delayed_work(&axdev->schedule, 0);
 		} else {
 			usb_mark_last_busy(axdev->udev);
-			ax_schedule_tx_coalesce(axdev, index);
+			ax_schedule_tx(axdev, index);
 		}
 	}
 	
