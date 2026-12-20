@@ -120,7 +120,7 @@ static int reload_func(struct ax_command_info *info);
 static int erase_parm_func(struct ax_command_info *info);
 static int erase_all_func(struct ax_command_info *info);
 static int scan_ax_device(struct ifreq *ifr, int inet_sock);
-static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock, 
+static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock,
 	struct ifreq **ifr_list, unsigned int *infe_num);
 
 struct _command_list ax88279_cmd_list[] = {
@@ -221,7 +221,7 @@ struct __wpara {
 	char *led1;
 	char *device;
 	unsigned int iss_bus;
-	unsigned int ihs_bus;	
+	unsigned int ihs_bus;
 	unsigned int MAC[6];
 	unsigned int LED0[9];
 	unsigned int LED1[9];
@@ -323,7 +323,7 @@ static const struct sample_types sample_type = {
 		},
 		[product_ax88279a] = {
 			.data = {
-	 			0x04, 0x30, 0x30, 0x30,
+				0x04, 0x30, 0x30, 0x30,
 				0x30, 0x30, 0x30, 0x30,
 				0x31, 0x00, 0x00, 0x00,
 				0x00, 0x00, 0x00, 0x00,
@@ -515,7 +515,7 @@ static int help_func(struct ax_command_info *info)
 	return SUCCESS;
 }
 
-static int get_dev_desc(struct ax_command_info *info, 
+static int get_dev_desc(struct ax_command_info *info,
 						struct _ax_dev_desc* ax_dev_desc)
 {
 	struct ifreq *ifr = (struct ifreq *)info->ifr;
@@ -540,15 +540,15 @@ static int get_dev_desc(struct ax_command_info *info,
 	return SUCCESS;
 }
 
-static int __check_dev_name(struct ax_command_info *info, 
-							char* dev_name, int* product_num) 
+static int __check_dev_name(struct ax_command_info *info,
+							char* dev_name, int* product_num)
 {
 	unsigned int product_id;
 	struct _ax_dev_desc ax_dev_desc;
 
 	/*Get product BCD ID*/
 	get_dev_desc(info, &ax_dev_desc);
-	DEBUG_PRINT("=== %s device description: 0x%04x\n", 
+	DEBUG_PRINT("=== %s device description: 0x%04x\n",
 				__func__, ax_dev_desc.bcd_id);
 
 	if (ax_dev_desc.bcd_id == 0x0400 && !strcasecmp(dev_name, "AX88279")) {
@@ -685,7 +685,7 @@ static int readversion_func(struct ax_command_info *info)
 			}
 		}
 	}
-	
+
 	ifr_list = malloc(INFE_MAX_NUM * sizeof(struct ifreq*));
 	if (!ifr_list) {
 		PRINT_ALLCATE_MEM_FAIL;
@@ -707,7 +707,7 @@ static int readversion_func(struct ax_command_info *info)
 
 		ret = read_version(info, version);
 		if (ret == SUCCESS)
-			printf("%s Firmware Version: %s\n", 
+			printf("%s Firmware Version: %s\n",
 				info->ifr->ifr_name, version);
 
 		usleep(20000);
@@ -755,7 +755,7 @@ static int readmac_func(struct ax_command_info *info)
 	}
 	for (dev_num = 0; dev_num < INFE_MAX_NUM; dev_num++)
 		ifr_list[dev_num] = malloc(sizeof(struct ifreq));
-	
+
 	ret = scan_ax_multi_device(ifr, info->inet_sock, ifr_list, &dev_cnt);
 	if (ret < 0) {
 		PRINT_SCAN_DEV_FAIL;
@@ -926,11 +926,11 @@ static int sw_reset(struct ax_command_info *info)
 	return SUCCESS;
 }
 
-static int dump_flash(unsigned char* buf, unsigned int size, 
+static int dump_flash(unsigned char* buf, unsigned int size,
 						char* file_name) {
 	int i;
 	FILE *file = fopen(file_name, "w");
-	
+
 	if (file == NULL) {
 		perror("Error opening file");
 		return -FAIL_INVALID_PARAMETER;
@@ -945,7 +945,7 @@ static int dump_flash(unsigned char* buf, unsigned int size,
 			fprintf(file, " ");
 	}
 	fclose(file);
-	
+
 	return 0;
 }
 
@@ -965,7 +965,7 @@ static int writeflash_func(struct ax_command_info *info)
 	bool get_dev_name = false;
 	bool set_para_pri_flag = true;
 	bool set_para_sec_flag = true;
-	
+
 	DEBUG_PRINT("=== %s - Start\n", __func__);
 
 	printf("[INFO] Please wait until SUCCESS or FAIL occurs\n");
@@ -978,7 +978,7 @@ static int writeflash_func(struct ax_command_info *info)
 			DEBUG_PRINT("%s \r\n", file_path);
 			break;
 		case 'p':
-			product_name = optarg; 
+			product_name = optarg;
 			DEBUG_PRINT("%s \r\n", product_name);
 			if (__check_dev_name(info, product_name, &product_num))
 				return print_msg("wflash");
@@ -1056,41 +1056,41 @@ static int writeflash_func(struct ax_command_info *info)
 	ret = read_flash(info, rbuf, 0, MEM_SIZE);
 	if (ret < 0)
 		goto out;
-	if (*(unsigned short *)&rbuf[PARAMETER_PRI_HEADER_OFFSET] != 
-		header_offset) 
+	if (*(unsigned short *)&rbuf[PARAMETER_PRI_HEADER_OFFSET] !=
+		header_offset)
 		set_para_pri_flag = false;
 
-	if (*(unsigned short *)&rbuf[PARAMETER_SEC_HEADER_OFFSET] != 
+	if (*(unsigned short *)&rbuf[PARAMETER_SEC_HEADER_OFFSET] !=
 		header_offset || product_num == product_ax88279a)
 		set_para_sec_flag = false;
 
 	if (product_num == product_ax88279) {
 		if (set_para_pri_flag) {
-			para_pri_offset = 
+			para_pri_offset =
 				SWAP_32(*(unsigned long *)&rbuf[PARAMETER_PRI_OFFSET]);
-			para_pri_length = 
-				FLASH_BLOCK_SIZE * 
+			para_pri_length =
+				FLASH_BLOCK_SIZE *
 				SWAP_16(*(unsigned short *)&rbuf[PARAMETER_PRI_BLOCK_COUNT]);
 		}
 		if (set_para_sec_flag) {
-			para_sec_offset = 
+			para_sec_offset =
 				SWAP_32(*(unsigned long *)&rbuf[PARAMETER_SEC_OFFSET]);
 			para_sec_length =
-				FLASH_BLOCK_SIZE * 
+				FLASH_BLOCK_SIZE *
 				SWAP_16(*(unsigned short *)&rbuf[PARAMETER_SEC_BLOCK_COUNT]);
 		}
 	} else if (product_num == product_ax88279a) {
 		if (set_para_pri_flag) {
-			para_pri_offset = 
+			para_pri_offset =
 				*(unsigned long *)&rbuf[PARAMETER_PRI_OFFSET];
-			para_pri_length = 
-				FLASH_BLOCK_SIZE * 
+			para_pri_length =
+				FLASH_BLOCK_SIZE *
 				*(unsigned short *)&rbuf[PARAMETER_PRI_BLOCK_COUNT];
 		}
 	}
 
 	for (i = 0; i < header_len; i++)
-		filebuf[PARAMETER_PRI_HEADER_OFFSET + i] = 
+		filebuf[PARAMETER_PRI_HEADER_OFFSET + i] =
 			rbuf[PARAMETER_PRI_HEADER_OFFSET + i];
 
 	if (set_para_pri_flag)
@@ -1154,7 +1154,7 @@ out:
 	return ret;
 }
 
-static int find_block_index(unsigned char *rpara_databuf, int para_size, 
+static int find_block_index(unsigned char *rpara_databuf, int para_size,
 				enum Para_Type_Def type)
 {
 	int i = 0;
@@ -1169,7 +1169,7 @@ static int find_block_index(unsigned char *rpara_databuf, int para_size,
 	return -FAIL_GENERIAL_ERROR;
 }
 
-static int change_para_macaddr(unsigned char *rpara_databuf, 
+static int change_para_macaddr(unsigned char *rpara_databuf,
 				int block_index, unsigned int *mac)
 {
 	int i;
@@ -1177,13 +1177,13 @@ static int change_para_macaddr(unsigned char *rpara_databuf,
 	DEBUG_PRINT("=== %s - Start\n", __func__);
 
 	for (i = 0; i < 6; i++)
-		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 5 + i] = 
+		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 5 + i] =
 			(unsigned char)mac[i];
 
 	return SUCCESS;
 }
 
-static int change_para_serialnum(unsigned char *rpara_databuf, 
+static int change_para_serialnum(unsigned char *rpara_databuf,
 				int block_index, char *serial)
 {
 	int i;
@@ -1193,34 +1193,34 @@ static int change_para_serialnum(unsigned char *rpara_databuf,
 	for (i = 0; i < 18; i++) {
 		if (serial[i] == '-')
 			break;
-		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] = 
+		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] =
 			serial[i];
 	}
 
 	return SUCCESS;
 }
 
-static int change_para_pid(unsigned char *rpara_databuf, 
+static int change_para_pid(unsigned char *rpara_databuf,
 				int block_index, unsigned int *pid, int product_num)
 {
 	int i;
 
 	DEBUG_PRINT("=== %s - Start\n", __func__);
 
-	
+
 	for (i = 0; i < 2; i++) {
 		if (product_num == product_ax88279)
-			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 3 + i] = 
+			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 3 + i] =
 				(unsigned char)pid[i];
 		else if (product_num == product_ax88279a)
-			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 3 + i] = 
+			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 3 + i] =
 				(unsigned char)pid[1 - i];
 	}
 
 	return SUCCESS;
 }
 
-static int change_para_vid(unsigned char *rpara_databuf, 
+static int change_para_vid(unsigned char *rpara_databuf,
 				int block_index, unsigned int *vid, int product_num)
 {
 	int i;
@@ -1229,17 +1229,17 @@ static int change_para_vid(unsigned char *rpara_databuf,
 
 	for (i = 0; i < 2; i++) {
 		if (product_num == product_ax88279)
-			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] = 
+			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] =
 				(unsigned char)vid[i];
 		else if (product_num == product_ax88279a)
-			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] = 
+			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] =
 				(unsigned char)vid[1 - i];
 	}
 
 	return SUCCESS;
 }
 
-static int change_para_productstr(unsigned char *rpara_databuf, 
+static int change_para_productstr(unsigned char *rpara_databuf,
 				int block_index, char *productstr)
 {
 	int i;
@@ -1249,14 +1249,14 @@ static int change_para_productstr(unsigned char *rpara_databuf,
 	for (i = 0; i < 18; i++) {
 		if (productstr[i] == '-')
 			break;
-		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] = 
+		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] =
 			productstr[i];
 	}
 
 	return SUCCESS;
 }
 
-static int change_para_manufacture(unsigned char *rpara_databuf, 
+static int change_para_manufacture(unsigned char *rpara_databuf,
 				int block_index, char *manufac)
 {
 	int i;
@@ -1266,42 +1266,42 @@ static int change_para_manufacture(unsigned char *rpara_databuf,
 	for (i = 0; i < 18; i++) {
 		if (manufac[i] == '-')
 			break;
-		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] = 
+		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1 + i] =
 			manufac[i];
 	}
 
 	return SUCCESS;
 }
 
-static int change_para_ssbus(unsigned char *rpara_databuf, 
+static int change_para_ssbus(unsigned char *rpara_databuf,
 				int block_index, int issbus)
 {
 	int i;
 
 	DEBUG_PRINT("=== %s - Start\n", __func__);
 
-	for (i = 0; i < 1; i++) 
-		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 16 + i] = 
+	for (i = 0; i < 1; i++)
+		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 16 + i] =
 			(issbus / 8);
 
 	return SUCCESS;
 }
 
-static int change_para_hsbus(unsigned char *rpara_databuf, 
+static int change_para_hsbus(unsigned char *rpara_databuf,
 				int block_index, int ihsbus)
 {
 	int i;
 
 	DEBUG_PRINT("=== %s - Start\n", __func__);
-	
-	for (i = 0; i < 1; i++) 
-		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 17 + i] = 
+
+	for (i = 0; i < 1; i++)
+		rpara_databuf[block_index * FLASH_BLOCK_SIZE + 17 + i] =
 			(ihsbus / 2);
 
 	return SUCCESS;
 }
 
-static int change_para_wol(unsigned char *rpara_databuf, 
+static int change_para_wol(unsigned char *rpara_databuf,
 				int block_index, char *wol)
 {
 	int i = 0;
@@ -1318,7 +1318,7 @@ static int change_para_wol(unsigned char *rpara_databuf,
 		if (i == 0 && bit_value == 1) { // Disable Remote Wakeup
 			dwolEn = 1;
 			rpara_databuf[block_index * FLASH_BLOCK_SIZE + 1] &= ~0x01;
-			break; 
+			break;
 		}
 		if (i == 1 && bit_value == 1) { // PME Enable
 			pmeEn = 1;
@@ -1360,7 +1360,7 @@ static int change_para_wol(unsigned char *rpara_databuf,
 	return SUCCESS;
 }
 
-static void set_para_led0(unsigned char *rpara_databuf, 
+static void set_para_led0(unsigned char *rpara_databuf,
 				int block_index,  unsigned int *led, int product_num)
 {
 	DEBUG_PRINT("=== %s - Start\n", __func__);
@@ -1395,7 +1395,7 @@ static void set_para_led0(unsigned char *rpara_databuf,
 
 }
 
-static void set_para_led1(unsigned char *rpara_databuf, 
+static void set_para_led1(unsigned char *rpara_databuf,
 				int block_index,  unsigned int *led, int product_num)
 {
 	DEBUG_PRINT("=== %s - Start\n", __func__);
@@ -1425,7 +1425,7 @@ static void set_para_led1(unsigned char *rpara_databuf,
 	rpara_databuf[block_index * FLASH_BLOCK_SIZE + 19] = 0x0B;
 }
 
-static int program_para_block(struct ax_command_info *info, 
+static int program_para_block(struct ax_command_info *info,
 				unsigned char *rpara_databuf, int para_size)
 {
 	int ret;
@@ -1433,7 +1433,7 @@ static int program_para_block(struct ax_command_info *info,
 	ret = write_flash(info, rpara_databuf, 0, para_size);
 	if (ret < 0)
 		return -1;
-	
+
 	return 0;
 }
 
@@ -1499,7 +1499,7 @@ static int check_hex(char *temp, int size)
 			i++;
 			continue;
 		}
-		
+
 		if (!(isxdigit(ptemp[i])))
 			return -FAIL_INVALID_PARAMETER;
 	}
@@ -1638,12 +1638,12 @@ static int writeparameter_func(struct ax_command_info *info)
 				   (unsigned int *)&argument.LED1[3]);
 			break;
 		case 'p':
-			argument.device = optarg; 
+			argument.device = optarg;
 			DEBUG_PRINT("%s \r\n", argument.device);
 			if (__check_dev_name(info, argument.device, &product_num))
 				return print_msg("wpara");
 			get_dev_name = true;
-			break;	
+			break;
 		case '?':
 		default:
 			return -FAIL_INVALID_PARAMETER;
@@ -1682,9 +1682,9 @@ static int writeparameter_func(struct ax_command_info *info)
 	if (ret < 0)
 		goto fail;
 
-	if (*(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET] != 
+	if (*(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET] !=
 					header_offset) {
-		/*If Header offset isn't 0xA55A, 
+		/*If Header offset isn't 0xA55A,
 		  then use sample offset and init block count*/
 		if (product_num == product_ax88279)
 			para_offset = AX88279_PARM_OFFSET;
@@ -1694,14 +1694,14 @@ static int writeparameter_func(struct ax_command_info *info)
 		block_count = 0;
 	} else {
 		if (product_num == product_ax88279) {
-			para_offset = 
+			para_offset =
 				SWAP_32(*(unsigned long *)&rpara_buf[PARAMETER_PRI_OFFSET]);
-			block_count = 
+			block_count =
 				SWAP_16(*(unsigned short *)&rpara_buf[PARAMETER_PRI_BLOCK_COUNT]);
 		} else if (product_num == product_ax88279a){
-			para_offset = 
+			para_offset =
 				*(unsigned long *)&rpara_buf[PARAMETER_PRI_OFFSET];
-			block_count = 
+			block_count =
 				*(unsigned short *)&rpara_buf[PARAMETER_PRI_BLOCK_COUNT];
 		}
 	}
@@ -1727,16 +1727,16 @@ static int writeparameter_func(struct ax_command_info *info)
 		}
 
 		if (para_size)
-			block_index = find_block_index(&rpara_buf[para_offset], 
+			block_index = find_block_index(&rpara_buf[para_offset],
 						para_size, TYPE_01);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			/*If there is no same type in flash, creat a new one*/
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type01[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
-		ret = change_para_macaddr(&rpara_buf[para_offset], 
+		ret = change_para_macaddr(&rpara_buf[para_offset],
 						block_index, argument.MAC);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -1749,22 +1749,22 @@ static int writeparameter_func(struct ax_command_info *info)
 	}
 
 	if (argument.serial_num) {
-		if (check_hex(argument.serial_num, 
+		if (check_hex(argument.serial_num,
 			strlen(argument.serial_num)) == -FAIL_INVALID_PARAMETER) {
 			printf("\nFAIL: Char should be '0'-'9' & 'A(a)'-'F(f)'\n");
 			return -FAIL_INVALID_PARAMETER;
 		}
 
 		if (para_size)
-			block_index = find_block_index(&rpara_buf[para_offset], 
+			block_index = find_block_index(&rpara_buf[para_offset],
 						para_size, TYPE_04);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type04[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
-		ret = change_para_serialnum(&rpara_buf[para_offset], 
+		ret = change_para_serialnum(&rpara_buf[para_offset],
 						block_index, argument.serial_num);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -1788,16 +1788,16 @@ static int writeparameter_func(struct ax_command_info *info)
 		}
 
 		if (para_size)
-			block_index = find_block_index(&rpara_buf[para_offset], 
+			block_index = find_block_index(&rpara_buf[para_offset],
 							para_size, TYPE_01);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type01[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
 
-		ret = change_para_pid(&rpara_buf[para_offset], block_index, 
+		ret = change_para_pid(&rpara_buf[para_offset], block_index,
 						argument.pid, product_num);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -1825,12 +1825,12 @@ static int writeparameter_func(struct ax_command_info *info)
 				&rpara_buf[para_offset], para_size, TYPE_01);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type01[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
 
-		ret = change_para_vid(&rpara_buf[para_offset], block_index, 
+		ret = change_para_vid(&rpara_buf[para_offset], block_index,
 						argument.vid, product_num);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -1848,12 +1848,12 @@ static int writeparameter_func(struct ax_command_info *info)
 				&rpara_buf[para_offset], para_size, TYPE_03);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type03[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
 
-		ret = change_para_productstr(&rpara_buf[para_offset], 
+		ret = change_para_productstr(&rpara_buf[para_offset],
 						block_index, argument.product_string);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -1867,16 +1867,16 @@ static int writeparameter_func(struct ax_command_info *info)
 
 	if (argument.manufacture) {
 		if (para_size)
-			block_index = find_block_index(&rpara_buf[para_offset], 
+			block_index = find_block_index(&rpara_buf[para_offset],
 							para_size, TYPE_02);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type02[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
 
-		ret = change_para_manufacture(&rpara_buf[para_offset], 
+		ret = change_para_manufacture(&rpara_buf[para_offset],
 						block_index, argument.manufacture);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -1894,7 +1894,7 @@ static int writeparameter_func(struct ax_command_info *info)
 				&rpara_buf[para_offset], para_size, TYPE_01);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type01[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
@@ -1922,7 +1922,7 @@ static int writeparameter_func(struct ax_command_info *info)
 				&rpara_buf[para_offset], para_size, TYPE_01);
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type01[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
@@ -1951,12 +1951,12 @@ static int writeparameter_func(struct ax_command_info *info)
 		if (para_size) {
 			block_index = find_block_index(
 				&rpara_buf[para_offset], para_size, TYPE_15);
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type15[product_num].data, FLASH_BLOCK_SIZE);
 		}
 		if (block_index == -FAIL_GENERIAL_ERROR) {
 			block_index = para_size / FLASH_BLOCK_SIZE;
-			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+			memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 				sample_type.type15[product_num].data, FLASH_BLOCK_SIZE);
 			para_size += FLASH_BLOCK_SIZE;
 		}
@@ -2018,7 +2018,7 @@ static int writeparameter_func(struct ax_command_info *info)
 		/*LED param does't need to search same index
 		  since this behavior might affect other CMDs*/
 		block_index = para_size / FLASH_BLOCK_SIZE;
-		memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+		memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 			sample_type.type11[product_num].data, FLASH_BLOCK_SIZE);
 		para_size += FLASH_BLOCK_SIZE;
 
@@ -2036,7 +2036,7 @@ static int writeparameter_func(struct ax_command_info *info)
 
 	if (argument.led1) {
 		block_index = para_size / FLASH_BLOCK_SIZE;
-		memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE], 
+		memcpy(&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE],
 			sample_type.type11[product_num].data, FLASH_BLOCK_SIZE);
 		para_size += FLASH_BLOCK_SIZE;
 
@@ -2047,7 +2047,7 @@ static int writeparameter_func(struct ax_command_info *info)
 
 		set_para_led1(
 			&rpara_buf[para_offset], block_index, argument.LED1, product_num);
-		
+
 		checksum_flash_block(
 			&rpara_buf[para_offset + block_index * FLASH_BLOCK_SIZE]);
 	}
@@ -2088,8 +2088,8 @@ static int writeparameter_func(struct ax_command_info *info)
 
 	erase_sector_flash(info, PARAMETER_PRI_HEADER_OFFSET);
 	erase_sector_flash(info, para_offset);
-	
-	if (*(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET] != 
+
+	if (*(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET] !=
 		header_offset) {
 		/*Create A55A header*/
 		rpara_buf[PARAMETER_PRI_HEADER_OFFSET] = (header_offset & 0xFF);
@@ -2103,29 +2103,29 @@ static int writeparameter_func(struct ax_command_info *info)
 		rpara_buf[PARAMETER_PRI_HEADER_OFFSET + 3] = 0;
 	}
 	if (product_num == product_ax88279) {
-		*(unsigned int *)&rpara_buf[PARAMETER_PRI_OFFSET] = 
+		*(unsigned int *)&rpara_buf[PARAMETER_PRI_OFFSET] =
 			SWAP_32(para_offset);
-		*(unsigned short *)&rpara_buf[PARAMETER_PRI_BLOCK_COUNT] = 
+		*(unsigned short *)&rpara_buf[PARAMETER_PRI_BLOCK_COUNT] =
 			SWAP_16(para_size / FLASH_BLOCK_SIZE);
 	} else if (product_num == product_ax88279a) {
-		*(unsigned int *)&rpara_buf[PARAMETER_PRI_OFFSET] = 
+		*(unsigned int *)&rpara_buf[PARAMETER_PRI_OFFSET] =
 			para_offset;
-		*(unsigned short *)&rpara_buf[PARAMETER_PRI_BLOCK_COUNT] = 
+		*(unsigned short *)&rpara_buf[PARAMETER_PRI_BLOCK_COUNT] =
 			para_size / FLASH_BLOCK_SIZE;
 	}
 
 	checksum_para_header(
-		(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET], 
+		(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET],
 		product_num);
 	if (product_num == product_ax88279) {
-		write_flash(info, rpara_buf, PARAMETER_PRI_HEADER_OFFSET, 
+		write_flash(info, rpara_buf, PARAMETER_PRI_HEADER_OFFSET,
 					AX88279_PARM_HEADER_LEN);
 		write_flash(info, rpara_buf, para_offset, para_size);
 	} else if (product_num == product_ax88279a) {
-		write_flash(info, rpara_buf, PARAMETER_PRI_HEADER_OFFSET, 
+		write_flash(info, rpara_buf, PARAMETER_PRI_HEADER_OFFSET,
 					(AX88279A_PARM_HEADER_LEN + para_size));
 	}
-	
+
 	sw_reset(info);
 fail:
 	if (rpara_buf)
@@ -2157,7 +2157,7 @@ static int reload_func(struct ax_command_info *info)
 	}
 
 	DEBUG_PRINT("=== %s - Start\n", __func__);
-	
+
 	ifr_list = malloc(INFE_MAX_NUM * sizeof(struct ifreq*));
 	if (!ifr_list) {
 		PRINT_ALLCATE_MEM_FAIL;
@@ -2211,12 +2211,12 @@ static int erase_parm_func(struct ax_command_info *info)
 				long_options, &oi)) != -1) {
 		switch (c) {
 		case 'p':
-			device = optarg; 
+			device = optarg;
 			DEBUG_PRINT("%s \r\n", device);
 			if (__check_dev_name(info, device, &product_num))
 				return -1;
 			get_dev_name = true;
-			break;	
+			break;
 		case '?':
 		default:
 			return -FAIL_INVALID_PARAMETER;
@@ -2248,18 +2248,18 @@ static int erase_parm_func(struct ax_command_info *info)
 	if (ret < 0)
 		goto fail;
 
-	if (*(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET] != 
+	if (*(unsigned short *)&rpara_buf[PARAMETER_PRI_HEADER_OFFSET] !=
 					header_offset) {
 		if (product_num == product_ax88279)
 			para_offset = AX88279_PARM_OFFSET;
 		else if (product_num == product_ax88279a)
 			para_offset = AX88279A_PARM_OFFSET;
 	} else {
-		if (product_num == product_ax88279) 
-			para_offset = 
+		if (product_num == product_ax88279)
+			para_offset =
 				SWAP_32(*(unsigned long *)&rpara_buf[PARAMETER_PRI_OFFSET]);
 		else if (product_num == product_ax88279a)
-			para_offset = 
+			para_offset =
 				*(unsigned long *)&rpara_buf[PARAMETER_PRI_OFFSET];
 	}
 
@@ -2293,12 +2293,12 @@ static int erase_all_func(struct ax_command_info *info)
 				long_options, &oi)) != -1) {
 		switch (c) {
 		case 'p':
-			device = optarg; 
+			device = optarg;
 			DEBUG_PRINT("%s \r\n", device);
 			if (__check_dev_name(info, device, &product_num))
 				return -1;
 			get_dev_name = true;
-			break;	
+			break;
 		case '?':
 		default:
 			return -FAIL_INVALID_PARAMETER;
@@ -2403,14 +2403,14 @@ static int scan_ax_device(struct ifreq *ifr, int inet_sock)
 	return SUCCESS;
 }
 
-static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock, 
-	struct ifreq **ifr_list, unsigned int *infe_num) 
+static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock,
+	struct ifreq **ifr_list, unsigned int *infe_num)
 {
 	unsigned int retry;
 	unsigned int infe_cnt = 0;
 	bool rec_infe_flag = true;
 	int i;
-	
+
 	DEBUG_PRINT("=== %s - Start\n", __func__);
 
 	for (retry = 0; retry < SCAN_DEV_MAX_RETRY; retry++) {

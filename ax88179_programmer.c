@@ -567,7 +567,7 @@ int main(int argc, char **argv)
 		ioctl(inet_sock, SIOCGIFFLAGS, &ifr);
 		if (!(ifr.ifr_flags & IFF_UP))
 			continue;
-		
+
 		ioctl_cmd.ax_cmd_sig = AX_PRIV_SIGNATURE;
 		ifr.ifr_data = (caddr_t)&ioctl_cmd;
 

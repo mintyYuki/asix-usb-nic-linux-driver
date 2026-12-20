@@ -112,16 +112,16 @@
 #define PTP_RX_PARSER_GEN_EN            	(1 << 16)
 #define PTP_RX_PARSER_EVENT_EN          	(1 << 17)
 #define PTP_RX_CTRL_0_DEFAULT           	(PTP_RX_EN 				| \
-                                         	PTP_RX_PARSER_L2_PTP_EN | \
-                                         	PTP_RX_PARSER_IPV4_EN 	| \
-                                         	PTP_RX_PARSER_IPV6_EN 	| \
-                                         	PTP_RX_PARSER_VLAN_EN 	| \
-                                         	PTP_RX_PARSER_PPPOE_EN 	| \
-                                        	PTP_RX_PARSER_SNAP_EN 	| \
-                                         	PTP_RX_PARSER_UDP_EN 	| \
-                                         	PTP_RX_PARSER_UDPV6_EN 	| \
-                                         	PTP_RX_PARSER_GEN_EN 	| \
-                                         	PTP_RX_PARSER_EVENT_EN)
+	PTP_RX_PARSER_L2_PTP_EN | \
+	PTP_RX_PARSER_IPV4_EN 	| \
+	PTP_RX_PARSER_IPV6_EN 	| \
+	PTP_RX_PARSER_VLAN_EN 	| \
+	PTP_RX_PARSER_PPPOE_EN 	| \
+	PTP_RX_PARSER_SNAP_EN 	| \
+	PTP_RX_PARSER_UDP_EN 	| \
+	PTP_RX_PARSER_UDPV6_EN 	| \
+	PTP_RX_PARSER_GEN_EN 	| \
+	PTP_RX_PARSER_EVENT_EN)
 #define PTP_TX_EN                       	(1 << 0)
 #define PTP_TX_MAC_SEL 				    	(1 << 4)
 #define PTP_TX_PARSER_L2_PTP_EN         	(1 << 8)
@@ -135,16 +135,16 @@
 #define PTP_TX_PARSER_GEN_EN            	(1 << 16)
 #define PTP_TX_PARSER_EVENT_EN          	(1 << 17)
 #define PTP_TX_CTRL_0_DEFAULT           	(PTP_TX_EN 				| \
-                                        	PTP_TX_PARSER_L2_PTP_EN | \
-                                         	PTP_TX_PARSER_IPV4_EN 	| \
-                                         	PTP_TX_PARSER_IPV6_EN 	| \
-                                         	PTP_TX_PARSER_VLAN_EN 	| \
-                                        	PTP_TX_PARSER_PPPOE_EN 	| \
-                                         	PTP_TX_PARSER_SNAP_EN 	| \
-                                         	PTP_TX_PARSER_UDP_EN 	| \
-                                         	PTP_TX_PARSER_UDPV6_EN 	| \
-                                         	PTP_TX_PARSER_GEN_EN 	| \
-                                         	PTP_TX_PARSER_EVENT_EN)
+	PTP_TX_PARSER_L2_PTP_EN | \
+	PTP_TX_PARSER_IPV4_EN 	| \
+	PTP_TX_PARSER_IPV6_EN 	| \
+	PTP_TX_PARSER_VLAN_EN 	| \
+	PTP_TX_PARSER_PPPOE_EN 	| \
+	PTP_TX_PARSER_SNAP_EN 	| \
+	PTP_TX_PARSER_UDP_EN 	| \
+	PTP_TX_PARSER_UDPV6_EN 	| \
+	PTP_TX_PARSER_GEN_EN 	| \
+	PTP_TX_PARSER_EVENT_EN)
 #define PTP_TX_VAL_DELAY_CNT_SHIFT      	24
 #define PTP_TX_CTRL_0           			0x3000
 #define PTP_RX_SHIFT_FIFO_SEL           	(1 << 1)
@@ -326,7 +326,7 @@ struct _ax_ptp_usb_info {
 
 struct ax_ptp_func {
 	void 	(*ptp_info_clear)(struct ax_device *axdev);
-	int		(*ptp_find_item)(struct ax_device *axdev, 
+	int		(*ptp_find_item)(struct ax_device *axdev,
 							struct _ptp_header *ptp,struct sk_buff *skb);
 	int 	(*ptp_submit_ts)(struct ax_device *axdev);
 
@@ -363,11 +363,11 @@ int ax88279_ptp_submit_ts(struct ax_device *axdev);
 int ax88279a_ptp_submit_ts(struct ax_device *axdev);
 void ax88279_ptp_info_clear(struct ax_device *axdev);
 void ax88279a_ptp_info_clear(struct ax_device *axdev);
-int ax88179a_ptp_find_item(struct ax_device *axdev, 
+int ax88179a_ptp_find_item(struct ax_device *axdev,
 							struct _ptp_header *ptp, struct sk_buff *skb);
-int ax88279_ptp_find_item(struct ax_device *axdev, 
+int ax88279_ptp_find_item(struct ax_device *axdev,
 							struct _ptp_header *ptp, struct sk_buff *skb);
-int ax88279a_ptp_find_item(struct ax_device *axdev, 
+int ax88279a_ptp_find_item(struct ax_device *axdev,
 							struct _ptp_header *ptp, struct sk_buff *skb);
 int ax88279_start_get_ts(struct ax_device *axdev);
 void ax88279_stop_get_ts(struct ax_device *axdev);

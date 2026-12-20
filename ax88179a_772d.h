@@ -153,7 +153,7 @@
 
 struct _179a_rx_pkt_header {
 #ifdef __BIG_ENDIAN
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 	u64	p_pkt_type		:4,
 		p_frag_cnt		:3,
 #else
@@ -167,7 +167,7 @@ struct _179a_rx_pkt_header {
 		drop			:1,
 		length			:15,
 		BMC				:1,
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 		mcrcg			:1,
 		crcg			:1,
 		eorp			:1,
@@ -193,7 +193,7 @@ struct _179a_rx_pkt_header {
 		node_ID_match	:1,
 		vlan_ind		:1,
 		RxOk			:1,
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 		eorp			:1,
 		crcg			:1,
 		mcrcg			:1,
@@ -208,7 +208,7 @@ struct _179a_rx_pkt_header {
 		WUF_wake		:1,
 		WUF_ind			:6,
 		PTP_ind			:1,
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 		p_frag_cnt		:3,
 		p_pkt_type		:4;
 #else
@@ -248,7 +248,7 @@ struct _179a_tx_pkt_header {
 		vlan_tag			:1,
 		CPHI				:1,
 		DICF				:1,
-#ifdef ENABLE_PTP_NORMAL_PKT 
+#ifdef ENABLE_PTP_NORMAL_PKT
 		normal_pkt_index	:8,
 		max_seg_size		:7,
 		normal_pkt_enable	:1,
@@ -275,11 +275,11 @@ int ax88179a_siocdevprivate(struct net_device *netdev, struct ifreq *rq,
 int ax88179a_ioctl(struct net_device *net, struct ifreq *rq, int cmd);
 void ax88179a_set_multicast(struct net_device *net);
 int ax88179a_get_sset_count(struct net_device *dev, int sset);
-void ax88179a_get_ethtool_stats(struct net_device *dev, 
+void ax88179a_get_ethtool_stats(struct net_device *dev,
 				struct ethtool_stats *stats, u64 *data);
 void ax88179a_get_strings(struct net_device *netdev, u32 stringset, u8 *data);
 int ax88279a_get_sset_count(struct net_device *dev, int sset);
-void ax88279a_get_ethtool_stats(struct net_device *dev, 
+void ax88279a_get_ethtool_stats(struct net_device *dev,
 				struct ethtool_stats *stats, u64 *data);
 void ax88279a_get_strings(struct net_device *netdev, u32 stringset, u8 *data);
 #endif /* End of __ASIX_AX88179A_772D_H */

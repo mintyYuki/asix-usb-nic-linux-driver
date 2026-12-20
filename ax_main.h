@@ -126,7 +126,7 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 #define AX_MAX_MCAST					64
 /*AX_TX_MAX_QUEUE_SIZE only determines the queue alloc to struct
   not the actual queue use*/
-#define AX_TX_MAX_QUEUE_SIZE			4 
+#define AX_TX_MAX_QUEUE_SIZE			4
 
 #define AX_TX_QUEUE_LEN					200
 #define US_TO_NS						1000
@@ -253,7 +253,7 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_TXCOE_UDPV6				0x40
 	#define AX_TXCOE_ICMPV6				0x80
 	#define AX_TXCOE_DEF_CSUM			(AX_TXCOE_TCP  	| AX_TXCOE_UDP | \
-					 					 AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6)
+										 AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6)
 #define AX_PAUSE_WATERLVL_LOW			0x54
 #define AX_PAUSE_WATERLVL_HIGH			0x55
 #define AX_RX_FREE_BUF_LOW				0x57
@@ -395,7 +395,7 @@ enum ax_chip_version {
 };
 
 struct ax_device;
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 struct frag_pkt {
 	u8 	preempted	:1;
 	u8 	mcrcg		:1;
@@ -421,7 +421,7 @@ struct rx_desc {
 	void				*head;
 	dma_addr_t			dma;
 	bool				is_coherent;
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 	struct frag_pkt 	fpkt[8192];
 #endif
 };
@@ -490,9 +490,9 @@ struct pkt_buff {
 };
 
 enum preempt_buff_action {
-    AX_DISCARD = 1,
-    AX_ADD,
-    AX_DISCARD_N_ADD,
+	AX_DISCARD = 1,
+	AX_ADD,
+	AX_DISCARD_N_ADD,
 };
 
 enum frag_cnt {
@@ -581,7 +581,7 @@ struct ax_device {
 	u32							ephy_fw_version;
 	u16 						ep1_bytes_per_interval;
 #ifdef ENABLE_INT_POLLING
-    bool 						int_polling_enable;
+	bool 						int_polling_enable;
 #endif
 	struct ax_link_info 		link_info;
 	struct ax_link_info 		intr_link_info;
@@ -802,13 +802,13 @@ int ax_usb_command(struct ax_device *axdev, struct _ax_ioctl_command *info);
 
 int ax88179a_autosuspend_en(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
-void ax88279_ieee_test_2500_m4(struct ax_device *axdev, 
+void ax88279_ieee_test_2500_m4(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
-void ax88279_ieee_test_2500(struct ax_device *axdev, 
+void ax88279_ieee_test_2500(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
-int ax88179a_ieee_test(struct ax_device *axdev, 
+int ax88179a_ieee_test(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
-int ax88179a_sw_reset(struct ax_device *axdev, 
+int ax88179a_sw_reset(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
 int ax88179a_erase_sector_flash(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);

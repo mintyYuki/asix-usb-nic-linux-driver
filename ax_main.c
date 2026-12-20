@@ -205,14 +205,14 @@ int ax_set_wol(struct net_device *netdev, struct ethtool_wolinfo *wolinfo)
 	return 0;
 }
 
-int ax_set_s5_wol(struct ax_device *axdev, u8 enable) 
+int ax_set_s5_wol(struct ax_device *axdev, u8 enable)
 {
 	int ret = 0;
-	
+
 	if (axdev->chip_version == AX_VERSION_AX88279) {
 #ifdef ENABLE_SUSPEND_LP
 		ret = ax_write_cmd(axdev, AX88179A_WAKEUP_SETTING, 8,
-			((enable & (AX_MONITOR_MODE_RWLC | AX_MONITOR_MODE_RWMP)) ? 
+			((enable & (AX_MONITOR_MODE_RWLC | AX_MONITOR_MODE_RWMP)) ?
 			 (EPHY_LOW_POWER_EN | S5_WOL_EN | S5_WOL_LOW_POWER | 0x8000) :
 			 0x8000), 0, NULL);
 #else
@@ -222,7 +222,7 @@ int ax_set_s5_wol(struct ax_device *axdev, u8 enable)
 			 0x8000), 0, NULL);
 #endif
 	}
-	
+
 	return ret;
 }
 
@@ -304,15 +304,15 @@ out:
 }
 
 
-void ax_check_rx_biq_size(struct ax_device *axdev, 
-				struct _ax_buikin_setting *ax_bulkin_set) 
+void ax_check_rx_biq_size(struct ax_device *axdev,
+				struct _ax_buikin_setting *ax_bulkin_set)
 {
 	u16 bulkin_size;
 	u16 rx_buf = axdev->rx_buf / KB_SIZE;
 
-	bulkin_size = (ax_bulkin_set->size > 3) ? 
+	bulkin_size = (ax_bulkin_set->size > 3) ?
 				  (ax_bulkin_set->size * 2) : 4;
-	
+
 	if (bulkin_size >= rx_buf) {
 		if (rx_buf <= 4) {
 			ax_bulkin_set->ctrl &= ~4;
@@ -845,13 +845,13 @@ void ax_write_bulk_callback(struct urb *urb)
 static int ax_usb_submit_intr_urb(struct urb *urb, gfp_t mem_flags)
 {
 #ifdef ENABLE_INT_POLLING
-    struct ax_device *axdev = urb->context;
+	struct ax_device *axdev = urb->context;
 
-    if (axdev->int_polling_enable)
-        return 0;
+	if (axdev->int_polling_enable)
+		return 0;
 #endif
 
-    return usb_submit_urb(urb, mem_flags);
+	return usb_submit_urb(urb, mem_flags);
 }
 
 static void ax_intr_callback(struct urb *urb)
@@ -951,15 +951,15 @@ resubmit:
 static void ax_schedule_delayed_work(struct delayed_work *dwork,
                                      unsigned long delay)
 {
-    struct ax_device *axdev;
+	struct ax_device *axdev;
 
-    axdev = container_of(dwork,
-            struct ax_device, int_polling_work);
+	axdev = container_of(dwork,
+			struct ax_device, int_polling_work);
 
-    if (!axdev->int_polling_enable)
-        return;
+	if (!axdev->int_polling_enable)
+		return;
 
-    schedule_delayed_work(dwork, delay);
+	schedule_delayed_work(dwork, delay);
 }
 
 static void __int_polling_work(struct work_struct *work)
@@ -970,7 +970,7 @@ static void __int_polling_work(struct work_struct *work)
 	u16 bmsr;
 	u16 speed;
 	u16 medium_mode = 0;
-	
+
 	if (test_bit(AX_UNPLUG, &axdev->flags) ||
 	    !test_bit(AX_ENABLE, &axdev->flags))
 		return;
@@ -982,7 +982,7 @@ static void __int_polling_work(struct work_struct *work)
 
 	bmsr = ax_mdio_read(axdev->netdev, axdev->mii.phy_id, MII_BMSR);
 	axdev->link = bmsr & BMSR_LSTATUS;
-	
+
 	if (axdev->link) {
 		ax_read_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE,
 					2, 2, &medium_mode, 1);
@@ -1005,7 +1005,7 @@ static void __int_polling_work(struct work_struct *work)
 			netdev_info(axdev->netdev, "link up, %uMbps, %s-duplex\n",
 			    speed, link_info->full_duplex ? "full" : "half");
 		} else if (!(medium_mode & AX_MEDIUM_RECEIVE_EN)) {
-			axdev->driver_info->link_reset(axdev);	
+			axdev->driver_info->link_reset(axdev);
 		}
 	} else {
 		if (netif_carrier_ok(axdev->netdev)) {
@@ -1223,7 +1223,7 @@ static struct tx_desc *ax_get_tx_desc(struct ax_device *dev, int index)
 #ifdef ENABLE_TX_TASKLET
 static void ax_tx_bottom(struct ax_device *axdev, int index)
 #else
-static void ax_tx_bottom(struct ax_device *axdev, int index, 
+static void ax_tx_bottom(struct ax_device *axdev, int index,
 							int budget, int *work_done)
 #endif
 {
@@ -1234,7 +1234,7 @@ static void ax_tx_bottom(struct ax_device *axdev, int index,
 		struct tx_desc *desc;
 		int q_index = -1;
 
-		q_index = ax_check_tx_queue_not_empty(axdev, index); 
+		q_index = ax_check_tx_queue_not_empty(axdev, index);
 		if (q_index < 0)
 			break;
 
@@ -1269,7 +1269,7 @@ static void ax_tx_bottom(struct ax_device *axdev, int index,
 			}
 			break;
 		}
-		
+
 #ifndef ENABLE_TX_TASKLET
 		if (!ret) {
 			*work_done += desc->skb_num;
@@ -1368,7 +1368,7 @@ submit:
 	return work_done;
 }
 
-static int ax_submit_rx(struct ax_device *dev, 
+static int ax_submit_rx(struct ax_device *dev,
 				struct rx_desc *desc, gfp_t mem_flags)
 {
 	int ret;
@@ -1456,7 +1456,7 @@ static int ax_rx_poll(struct napi_struct *rx_napi, int budget)
 #endif
 
 #ifndef ENABLE_TX_TASKLET
-static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi, 
+static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi,
 						int queue_index, int budget)
 {
 	int work_done = 0;
@@ -1475,7 +1475,7 @@ static int ax_tx_poll_qx(struct ax_device *axdev, struct napi_struct *tx_napi,
 	axdev->tx_napi_polls++;
 	if (work_done == 0)
 		axdev->tx_napi_empty_polls++;
-	
+
 	if (work_done < budget) {
 		if (!napi_complete_done(tx_napi, work_done))
 			return work_done;
@@ -1515,7 +1515,7 @@ static void ax_tx_timeout(struct net_device *netdev, unsigned int txqueue)
 	struct ax_device *axdev = netdev_priv(netdev);
 
 	netif_warn(axdev, tx_err, netdev, "Tx timeout\n");
-	
+
 	/*TODO: EINPROGRESS currently only handles multi-queue case.
 			Other protection mechanisms are needed.*/
 	if (axdev->tx_list[txqueue]->urb->status != -EINPROGRESS)
@@ -1528,7 +1528,7 @@ static u16 ax_select_queue(struct net_device *netdev, struct sk_buff *skb,
 			   struct net_device *sb_dev)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
-	
+
 #ifdef ENABLE_QUEUE_PRIORITY
 	struct ax_link_info *link_info = &axdev->link_info;
 
@@ -1582,7 +1582,7 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 		index = skb_get_queue_mapping(skb);
 #endif
 
-#ifdef ENABLE_LSO 
+#ifdef ENABLE_LSO
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		u16 lso_mss, lso_tci = 0;
 		lso_mss = get_lso_info(axdev, skb, &lso_tci);
@@ -1611,7 +1611,7 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 			skb_queue_tail(&axdev->tx_queue[0], skb);
 #endif
 	}
-	
+
 	if (!list_empty(&axdev->tx_free[index])) {
 		if (test_bit(AX_SELECTIVE_SUSPEND, &axdev->flags)) {
 #ifdef ENABLE_TX_TASKLET
@@ -1625,7 +1625,7 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 			ax_schedule_tx(axdev, index);
 		}
 	}
-	
+
 	return ret;
 }
 
@@ -1765,7 +1765,7 @@ static void ax_set_carrier(struct ax_device *axdev)
 			tasklet_disable(&axdev->rx_tl);
 #else
 			napi_disable(&axdev->rx_napi);
-#endif	
+#endif
 			netif_carrier_on(netdev);
 			ax_start_rx(axdev);
 #ifdef ENABLE_RX_TASKLET
@@ -1780,10 +1780,10 @@ static void ax_set_carrier(struct ax_device *axdev)
 				netif_wake_queue(netdev);
 		}
 		netdev_info(axdev->netdev, "link up, %uMbps, %s-duplex\n",
-			(axdev->link_info.eth_speed > ETHER_LINK_2500) ? 
-			0 : eth_speed[axdev->link_info.eth_speed], 
-			(axdev->link_info.full_duplex || 
-			axdev->link_info.eth_speed == ETHER_LINK_2500) ? 
+			(axdev->link_info.eth_speed > ETHER_LINK_2500) ?
+			0 : eth_speed[axdev->link_info.eth_speed],
+			(axdev->link_info.full_duplex ||
+			axdev->link_info.eth_speed == ETHER_LINK_2500) ?
 			"full" : "half");
 	} else {
 		if (netif_carrier_ok(netdev)) {
@@ -1797,7 +1797,7 @@ static void ax_set_carrier(struct ax_device *axdev)
 							AX88179A_BFM_DATA, 1, 1, &reg8);
 				ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 							AX_MEDIUM_STATUS_MODE, 1, 1, &reg8);
-			}			
+			}
 			for (i = 0; i < axdev->driver_info->tx_num; i++) {
 #ifdef ENABLE_TX_TASKLET
 				tasklet_disable(&axdev->tx_tl[i]);
@@ -1809,13 +1809,13 @@ static void ax_set_carrier(struct ax_device *axdev)
 			tasklet_disable(&axdev->rx_tl);
 #else
 			napi_disable(&axdev->rx_napi);
-#endif			
+#endif
 			ax_disable(axdev);
 #ifdef ENABLE_RX_TASKLET
 			tasklet_enable(&axdev->rx_tl);
 #else
 			napi_enable(&axdev->rx_napi);
-#endif	
+#endif
 			for (i = 0; i < axdev->driver_info->tx_num; i++)
 #ifdef ENABLE_TX_TASKLET
 				tasklet_enable(&axdev->tx_tl[i]);
@@ -1830,7 +1830,7 @@ static void ax_set_carrier(struct ax_device *axdev)
 static inline void __ax_work_func(struct ax_device *axdev)
 {
 	int i;
-	
+
 	if (test_bit(AX_UNPLUG, &axdev->flags) || !netif_running(axdev->netdev))
 		return;
 
@@ -1917,9 +1917,9 @@ static void ax_tx_work_func_q3_t(struct tasklet_struct *data)
 
 typedef void (*tx_work)(struct tasklet_struct *data);
 
-static tx_work tx_work_func[4] = { 
-	ax_tx_work_func_q0_t, 
-	ax_tx_work_func_q1_t, 
+static tx_work tx_work_func[4] = {
+	ax_tx_work_func_q0_t,
+	ax_tx_work_func_q1_t,
 	ax_tx_work_func_q2_t,
 	ax_tx_work_func_q3_t
 };
@@ -1927,37 +1927,37 @@ static tx_work tx_work_func[4] = {
 #else
 static int ax_tx_poll_q0(struct napi_struct *data, int budget)
 {
-	struct ax_device *axdev = container_of(data, struct ax_device, 
+	struct ax_device *axdev = container_of(data, struct ax_device,
 					tx_napi[0]);
 	return ax_tx_poll_qx(axdev, data, 0, budget);
 }
 
 static int ax_tx_poll_q1(struct napi_struct *data, int budget)
 {
-	struct ax_device *axdev = container_of(data, struct ax_device, 
+	struct ax_device *axdev = container_of(data, struct ax_device,
 					tx_napi[1]);
 	return ax_tx_poll_qx(axdev, data, 1, budget);
 }
 
 static int ax_tx_poll_q2(struct napi_struct *data, int budget)
 {
-	struct ax_device *axdev = container_of(data, struct ax_device, 
+	struct ax_device *axdev = container_of(data, struct ax_device,
 					tx_napi[2]);
 	return ax_tx_poll_qx(axdev, data, 2, budget);
 }
 
 static int ax_tx_poll_q3(struct napi_struct *data, int budget)
 {
-	struct ax_device *axdev = container_of(data, struct ax_device, 
+	struct ax_device *axdev = container_of(data, struct ax_device,
 					tx_napi[3]);
 	return ax_tx_poll_qx(axdev, data, 3, budget);
 }
 
 typedef int (*tx_napi)(struct napi_struct *data, int budget);
 
-static tx_napi tx_napi_func[4] = { 
-	ax_tx_poll_q0, 
-	ax_tx_poll_q1, 
+static tx_napi tx_napi_func[4] = {
+	ax_tx_poll_q0,
+	ax_tx_poll_q1,
 	ax_tx_poll_q2,
 	ax_tx_poll_q3
 };
@@ -2048,7 +2048,7 @@ static int ax_open(struct net_device *netdev)
 
 	netif_carrier_off(netdev);
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
-		netif_set_real_num_tx_queues(netdev, 
+		netif_set_real_num_tx_queues(netdev,
 					axdev->driver_info->tx_num);
 		netif_tx_start_all_queues(netdev);
 	} else {
@@ -2118,10 +2118,10 @@ static int ax_close(struct net_device *netdev)
 	return ret;
 }
 
-u8 ax_get_water_level_high_val(unsigned int mtu) 
+u8 ax_get_water_level_high_val(unsigned int mtu)
 {
-    u32 tmp;
-	
+	u32 tmp;
+
 	tmp = (mtu * 3 + KB_SIZE) / (2 * KB_SIZE);
 
 	if (tmp < 4)
@@ -2274,8 +2274,8 @@ static int ax_get_mac_address(struct ax_device *axdev)
 		dev_warn(&axdev->intf->dev, "Found invalid MAC address value");
 
 	ax_get_mac_pass(axdev, addr.sa_data);
-	
-	eth_hw_addr_set(netdev, addr.sa_data);	
+
+	eth_hw_addr_set(netdev, addr.sa_data);
 
 	memcpy(netdev->perm_addr, addr.sa_data, ETH_ALEN);
 
@@ -2318,7 +2318,7 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	}
 
 	if (udev->descriptor.bcdDevice == cpu_to_le16(AX_BCDDEVICE_ID_279A))
-		netdev = alloc_etherdev_mqs(sizeof(struct ax_device), 
+		netdev = alloc_etherdev_mqs(sizeof(struct ax_device),
 						AX_TX_MAX_QUEUE_SIZE, 1);
 	else
 		netdev = alloc_etherdev(sizeof(struct ax_device));
@@ -2332,7 +2332,7 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	axdev->driver_info = info;
 
 	netdev->watchdog_timeo = AX_TX_TIMEOUT;
-	
+
 	axdev->udev = udev;
 	axdev->netdev = netdev;
 	axdev->intf = intf;
@@ -2358,7 +2358,7 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 		netdev->min_mtu = ETH_MIN_MTU;
 		netdev->max_mtu = AX88279A_MAX_MTU;
 	}
-	
+
 #ifdef ENABLE_QUEUE_PRIORITY
 	axdev->tx_queue_num = 2;
 #else
@@ -2429,14 +2429,14 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 
 	if (comp == NULL)
 		axdev->ep1_bytes_per_interval = 0;
-	else 
-		axdev->ep1_bytes_per_interval = (udev->speed <= USB_SPEED_HIGH) 
+	else
+		axdev->ep1_bytes_per_interval = (udev->speed <= USB_SPEED_HIGH)
 			? 8 : le16_to_cpu(comp->wBytesPerInterval);
 #ifdef ENABLE_INT_POLLING
 	if (axdev->ep1_bytes_per_interval == 0)
-    	axdev->int_polling_enable = true;
+	axdev->int_polling_enable = true;
 	else
-    	axdev->int_polling_enable = false;
+	axdev->int_polling_enable = false;
 #endif
 
 	device_set_wakeup_enable(&udev->dev, ax_can_wakeup(axdev));
@@ -2546,7 +2546,7 @@ static int ax_post_reset(struct usb_interface *intf)
 		ax_start_rx(axdev);
 		mutex_unlock(&axdev->control);
 	}
-	
+
 #ifdef ENABLE_RX_TASKLET
 	tasklet_enable(&axdev->rx_tl);
 #else
@@ -2632,7 +2632,7 @@ static int ax_runtime_resume(struct ax_device *axdev)
 		tasklet_enable(&axdev->rx_tl);
 #else
 		napi_enable(rx_napi);
-#endif	
+#endif
 		clear_bit(AX_SELECTIVE_SUSPEND, &axdev->flags);
 		if (!list_empty(&axdev->rx_done)) {
 			local_bh_disable();
@@ -2640,7 +2640,7 @@ static int ax_runtime_resume(struct ax_device *axdev)
 			tasklet_schedule(&axdev->rx_tl);
 #else
 			napi_schedule(&axdev->rx_napi);
-#endif	
+#endif
 			local_bh_enable();
 		}
 		ax_usb_submit_intr_urb(axdev->intr_urb, GFP_NOIO);

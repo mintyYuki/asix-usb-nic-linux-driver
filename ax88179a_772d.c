@@ -638,7 +638,7 @@ int ax88179a_get_fw_version(struct ax_device *axdev)
 		}
 	}
 
-	ret = ax_read_cmd(axdev, AX88179A_ACCESS_BL, AX88179A_SW_REVERSION, 
+	ret = ax_read_cmd(axdev, AX88179A_ACCESS_BL, AX88179A_SW_REVERSION,
 				1, 1, &axdev->fw_version[3], 0);
 	if (ret < 0)
 		axdev->fw_version[3] = ~0;
@@ -655,7 +655,7 @@ void ax88279_get_ephy_fw_version(struct ax_device *axdev)
 		ax_read_cmd(axdev, AX_PBUS_A32, 0x3B3C, 0, 4,
 				&axdev->ephy_fw_version, 0) >= 0)
 		return;
-	
+
 	axdev->ephy_fw_version = ~0;
 }
 
@@ -665,7 +665,7 @@ int ax88179a_signature(struct ax_device *axdev, struct _ax_ioctl_command *info)
 		strscpy(info->sig, AX88279A_SIGNATURE, sizeof(info->sig));
 	else if (axdev->chip_version == AX_VERSION_AX88179A_772D)
 		strscpy(info->sig, AX88179A_SIGNATURE, sizeof(info->sig));
-	
+
 	return 0;
 }
 
@@ -699,20 +699,20 @@ int ax88179a_read_version(struct ax_device *axdev,
 	return ret;
 }
 
-int ax88179a_get_dev_desc(struct ax_device *axdev, 
+int ax88179a_get_dev_desc(struct ax_device *axdev,
 				struct _ax_ioctl_command *info)
 {
 	char serial_num[19];
 	uint32_t serial_num_size = sizeof(serial_num);
 
 	DEBUG_PRINTK("%s - Start", __func__);
-	
+
 	info->ax_dev_desc.bcd_id = le16_to_cpu(axdev->udev->descriptor.bcdDevice);
 
-	usb_string(axdev->udev, axdev->udev->descriptor.iSerialNumber, 
+	usb_string(axdev->udev, axdev->udev->descriptor.iSerialNumber,
 					serial_num, serial_num_size);
 	memcpy(info->ax_dev_desc.serial_num, serial_num, serial_num_size);
-	
+
 	return 0;
 }
 
@@ -898,7 +898,7 @@ int ax88179a_erase_flash(struct ax_device *axdev,
 	}
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		reg = AX_FLASH_TIMEOUT;
-		ret = ax_write_cmd(axdev, AX88179A_FLASH_ACCESS_TIMER, 
+		ret = ax_write_cmd(axdev, AX88179A_FLASH_ACCESS_TIMER,
 							1, 0, 4, &reg);
 	}
 	ret = usb_control_msg(axdev->udev, usb_sndctrlpipe(axdev->udev, 0),
@@ -939,7 +939,7 @@ int ax88179a_erase_sector_flash(struct ax_device *axdev,
 	ret = usb_control_msg(axdev->udev, usb_sndctrlpipe(axdev->udev, 0),
 			      AX88179A_FLASH_ERASE_SECTION,
 			      USB_DIR_OUT | USB_TYPE_VENDOR | USB_RECIP_DEVICE,
-			      (info->flash.offset >> 16) & 0xFFFF, info->flash.offset & 0xFFFF, 
+			      (info->flash.offset >> 16) & 0xFFFF, info->flash.offset & 0xFFFF,
 				  NULL, 0, 600000);
 	if (ret < 0) {
 		netdev_err(axdev->netdev, "Flash erase sector failed");
@@ -997,7 +997,7 @@ int ax88179a_sw_reset(struct ax_device *axdev, struct _ax_ioctl_command *info)
 		(offset & 0xFFFF), (offset >> 16), 	\
 		4, &__reg32);						\
 })
-void ax88279_ieee_test_2500_m4(struct ax_device *axdev, 
+void ax88279_ieee_test_2500_m4(struct ax_device *axdev,
 	struct _ax_ioctl_command *info) {
 	switch (info->ieee.subtype) {
 	case IEEE_2500M4_P1:
@@ -1036,7 +1036,7 @@ void ax88279_ieee_test_2500_m4(struct ax_device *axdev,
 	}
 }
 
-void ax88279_ieee_test_2500(struct ax_device *axdev, 
+void ax88279_ieee_test_2500(struct ax_device *axdev,
 	struct _ax_ioctl_command *info) {
 
 	switch (info->ieee.type) {
@@ -1559,14 +1559,14 @@ static int ax88179a_bind(struct ax_device *axdev)
 		axdev->tx_casecade_size = axdev->tx_buf - (1 * KB_SIZE);
 		axdev->gso_max_size = min_t(u32, TX_CASECADES_SIZE, axdev->tx_casecade_size) - AX88179A_TX_HEADER_SIZE;
 	} else {
-		axdev->tx_casecade_size = (TX_CASECADES_SIZE >= axdev->tx_buf) ? 
-	                          	  (axdev->tx_buf - (1 * KB_SIZE)) 	   : 
-							  	  (TX_CASECADES_SIZE);
+		axdev->tx_casecade_size = (TX_CASECADES_SIZE >= axdev->tx_buf) ?
+		  (axdev->tx_buf - (1 * KB_SIZE)) 	   :
+								  (TX_CASECADES_SIZE);
 		axdev->gso_max_size = axdev->tx_casecade_size - AX88179A_TX_HEADER_SIZE;
 	}
 #else
-	axdev->tx_casecade_size = (TX_CASECADES_SIZE >= axdev->tx_buf) ? 
-	                          (axdev->tx_buf - (1 * KB_SIZE)) 	   : 
+	axdev->tx_casecade_size = (TX_CASECADES_SIZE >= axdev->tx_buf) ?
+	                          (axdev->tx_buf - (1 * KB_SIZE)) 	   :
 							  (TX_CASECADES_SIZE);
 	axdev->gso_max_size = axdev->tx_casecade_size - AX88179A_TX_HEADER_SIZE;
 #endif
@@ -1589,9 +1589,9 @@ static int ax88179a_bind(struct ax_device *axdev)
 		netdev->ethtool_ops = &ax88279a_ethtool_ops;
 	else if (axdev->chip_version == AX_VERSION_AX88279)
 		netdev->ethtool_ops = &ax88279_ethtool_ops;
-	else 
+	else
 		netdev->ethtool_ops = &ax88179a_ethtool_ops;
-	
+
 	axdev->netdev->netdev_ops = &ax88179a_netdev_ops;
 
 #ifdef ENABLE_PTP_FUNC
@@ -1650,7 +1650,7 @@ void ax88179a_set_multicast(struct net_device *netdev)
 
 	mc_count = netdev_mc_count(netdev);
 
-	axdev->rxctl = (AX_RX_CTL_START | AX_RX_CTL_AB 
+	axdev->rxctl = (AX_RX_CTL_START | AX_RX_CTL_AB
 				   | ((axdev->ipalign) ? (AX_RX_CTL_IPE) : 0));
 	if (axdev->chip_version >= AX_VERSION_AX88279)
 		axdev->rxctl |= AX_RX_CTL_DROPCRCERR;
@@ -1726,22 +1726,22 @@ static int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	if (ret < 0)
 		return ret;
 
-	reg8 = 	AX_TXCOE_IP 	| 
-			AX_TXCOE_TCP 	| 
+	reg8 = 	AX_TXCOE_IP 	|
+			AX_TXCOE_TCP 	|
 			AX_TXCOE_UDP 	|
-	       	AX_TXCOE_TCPV6 	| 
+		AX_TXCOE_TCPV6 	|
 			AX_TXCOE_UDPV6;
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
 		return ret;
 
-	reg8 = 	AX_RXCOE_IP 	| 
-			AX_RXCOE_TCP	| 
+	reg8 = 	AX_RXCOE_IP 	|
+			AX_RXCOE_TCP	|
 			AX_RXCOE_UDP 	|
 		AX_RXCOE_ICMP	|
 		AX_RXCOE_IGMP	|
-		AX_RXCOE_TCPV6 	| 
-		   	AX_RXCOE_UDPV6	|
+		AX_RXCOE_TCPV6 	|
+			AX_RXCOE_UDPV6	|
 		AX_RXCOE_ICMPV6;
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
@@ -1774,7 +1774,7 @@ static int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	reg8 = 0;
 	if (axdev->netdev->features & NETIF_F_HW_VLAN_CTAG_FILTER)
 		reg8 |= AX_VLAN_CONTROL_VFE;
-		
+
 	if (axdev->netdev->features & NETIF_F_HW_VLAN_CTAG_RX)
 		reg8 |= AX_VLAN_CONTROL_VSO;
 
@@ -1820,11 +1820,11 @@ static int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	if (ret < 0)
 		return ret;
 
-	reg16 = AX_RX_CTL_START 		| 
-			AX_RX_CTL_AP 			| 
+	reg16 = AX_RX_CTL_START 		|
+			AX_RX_CTL_AP 			|
 			AX_RX_CTL_AMALL 		|
-			AX_RX_CTL_AB 			| 
-			AX_RX_CTL_DROPCRCERR 	| 
+			AX_RX_CTL_AB 			|
+			AX_RX_CTL_DROPCRCERR 	|
 			((axdev->ipalign) ? (AX_RX_CTL_IPE) : 0);
 
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_RX_CTL, 1, 1, &reg16);
@@ -1913,11 +1913,11 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 	if (ret < 0)
 		return ret;
 
-	reg8 = 	AX_TXCOE_IP 	| 
-			AX_TXCOE_TCP 	| 
+	reg8 = 	AX_TXCOE_IP 	|
+			AX_TXCOE_TCP 	|
 			AX_TXCOE_UDP 	|
-	       	AX_TXCOE_TCPV6 	| 
-		   	AX_TXCOE_UDPV6;
+		AX_TXCOE_TCPV6 	|
+			AX_TXCOE_UDPV6;
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
 		return ret;
@@ -1925,8 +1925,8 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 #ifdef ENABLE_COE
 	reg8 = AX_RXCOE_DEF_CSUM;
 #else
-	reg8 = 	AX_RXCOE_IP 	| 
-			AX_RXCOE_TCP 	| 
+	reg8 = 	AX_RXCOE_IP 	|
+			AX_RXCOE_TCP 	|
 			AX_RXCOE_UDP 	|
 		AX_RXCOE_ICMP	|
 		AX_RXCOE_IGMP	|
@@ -1965,7 +1965,7 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 	reg8 = 0;
 	if (axdev->netdev->features & NETIF_F_HW_VLAN_CTAG_FILTER)
 		reg8 |= AX_VLAN_CONTROL_VFE;
-		
+
 	if (axdev->netdev->features & NETIF_F_HW_VLAN_CTAG_RX)
 		reg8 |= AX_VLAN_CONTROL_VSO;
 
@@ -2011,11 +2011,11 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 	if (ret < 0)
 		return ret;
 
-	reg16 = AX_RX_CTL_START 		| 
-			AX_RX_CTL_AP 			| 
+	reg16 = AX_RX_CTL_START 		|
+			AX_RX_CTL_AP 			|
 			AX_RX_CTL_AMALL 		|
-			AX_RX_CTL_AB 			| 
-			AX_RX_CTL_DROPCRCERR 	| 
+			AX_RX_CTL_AB 			|
+			AX_RX_CTL_DROPCRCERR 	|
 			((axdev->ipalign) ? (AX_RX_CTL_IPE) : 0);
 
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_RX_CTL, 1, 1, &reg16);
@@ -2147,7 +2147,7 @@ static int ax88179a_set_bulkin_setting(struct ax_device *axdev)
 		bulkin_data[index].timer_h = (timer >> 8) & 0xFF;
 	}
 	ax_check_rx_biq_size(axdev, &bulkin_data[index]);
-	
+
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QCTRL,
 				5, 5, &bulkin_data[index]);
 	if (ret < 0)
@@ -2253,30 +2253,30 @@ static int ax88179a_link_setting(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
-     if (link_info->full_duplex) {
-             u16 lcladv, rmtadv;
-             u8 cap;
+	if (link_info->full_duplex) {
+		u16 lcladv, rmtadv;
+		u8 cap;
 
-             medium_mode |= AX_MEDIUM_FULL_DUPLEX;
+		medium_mode |= AX_MEDIUM_FULL_DUPLEX;
 
-             lcladv = ax_mdio_read(axdev->netdev, axdev->mii.phy_id,
-                                   MII_ADVERTISE);
-             rmtadv = ax_mdio_read(axdev->netdev, axdev->mii.phy_id,
-                                   MII_LPA);
-             cap = mii_resolve_flowctrl_fdx(lcladv, rmtadv);
+		lcladv = ax_mdio_read(axdev->netdev, axdev->mii.phy_id,
+				   MII_ADVERTISE);
+		rmtadv = ax_mdio_read(axdev->netdev, axdev->mii.phy_id,
+				   MII_LPA);
+		cap = mii_resolve_flowctrl_fdx(lcladv, rmtadv);
 
-             if (cap & FLOW_CTRL_TX)
-                     medium_mode |= AX_MEDIUM_TXFLOW_CTRLEN;
-             if (cap & FLOW_CTRL_RX)
-                     medium_mode |= AX_MEDIUM_RXFLOW_CTRLEN;
-     }
+		if (cap & FLOW_CTRL_TX)
+			medium_mode |= AX_MEDIUM_TXFLOW_CTRLEN;
+		if (cap & FLOW_CTRL_RX)
+			medium_mode |= AX_MEDIUM_RXFLOW_CTRLEN;
+	}
 
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE,
 				2, 2, &medium_mode);
 	if (ret < 0)
 		return ret;
 
-	axdev->rxctl |= AX_RX_CTL_START | AX_RX_CTL_AB 
+	axdev->rxctl |= AX_RX_CTL_START | AX_RX_CTL_AB
 					| ((axdev->ipalign) ? (AX_RX_CTL_IPE) : 0);
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL,
 				2, 2, &axdev->rxctl);
@@ -2442,7 +2442,7 @@ static int ax88279_set_bulkin_setting(struct ax_device *axdev)
 
 	if (axdev->chip_version == AX_VERSION_AX88279A)
 		bulkin_data = AX88279A_BULKIN_SIZE;
-	else 
+	else
 		bulkin_data = AX88279_BULKIN_SIZE;
 
 	if (axdev->coalesce == 0) {
@@ -2508,7 +2508,7 @@ static int ax88279_link_setting(struct ax_device *axdev)
 		return ret;
 
 	medium_mode = AX_MEDIUM_RECEIVE_EN | AX_MEDIUM_RXFLOW_CTRLEN |
-		      	  AX_MEDIUM_TXFLOW_CTRLEN;
+			  AX_MEDIUM_TXFLOW_CTRLEN;
 	reg8[0] = 0x28 | AX_NEW_PAUSE_EN;
 	ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX88179A_NEW_PAUSE_CTRL,
 			   1, 1, reg8);
@@ -2534,7 +2534,7 @@ static int ax88279_link_setting(struct ax_device *axdev)
 
 		reg8[0] = 0x40;
 		reg8[1] = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-			  	  AX_MAC_LSO_ERR_EN;
+				  AX_MAC_LSO_ERR_EN;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					2, 2, reg8);
@@ -2575,7 +2575,7 @@ static int ax88279_link_setting(struct ax_device *axdev)
 
 		reg8[0] = 0x40;
 		reg8[1] = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-			  	  AX_MAC_LSO_ERR_EN;
+				  AX_MAC_LSO_ERR_EN;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					2, 2, reg8);
@@ -2617,7 +2617,7 @@ static int ax88279_link_setting(struct ax_device *axdev)
 
 		reg8[0] = 0x40;
 		reg8[1] = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-			  	  AX_MAC_LSO_ERR_EN;
+				  AX_MAC_LSO_ERR_EN;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					2, 2, reg8);
@@ -2656,7 +2656,7 @@ static int ax88279_link_setting(struct ax_device *axdev)
 
 		reg8[0] = 0xFA;
 		reg8[1] = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-			  	  AX_MAC_LSO_ERR_EN;
+				  AX_MAC_LSO_ERR_EN;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					2, 2, reg8);
@@ -2751,7 +2751,7 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 		return ret;
 
 	medium_mode = AX_MEDIUM_RECEIVE_EN | AX_MEDIUM_RXFLOW_CTRLEN |
-		      	  AX_MEDIUM_TXFLOW_CTRLEN;
+			  AX_MEDIUM_TXFLOW_CTRLEN;
 	reg8[0] = 0x28 | AX_NEW_PAUSE_EN;
 	ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX88179A_NEW_PAUSE_CTRL,
 			   1, 1, reg8);
@@ -2820,7 +2820,7 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 
 		reg8[0] = 0x40;
 		reg8[1] = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-			  	  AX_MAC_LSO_ERR_EN;
+				  AX_MAC_LSO_ERR_EN;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					2, 2, reg8);
@@ -2845,55 +2845,55 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 		break;
 	case ETHER_LINK_100:
 		axdev->ptp_delay = AX88279A_PTP_DELAY_100M;
-		
+
 		reg32 = 0x1e01f807;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x1010, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x1010,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-	
+
 		reg32 = 0;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x200C, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x200C,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-	
+
 		reg32 = 0;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x2020, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x2020,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-	
+
 		reg32 = 0x003f0102;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3004, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3004,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-	
+
 		reg32 = 0x00f00000;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3020, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3020,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-	
+
 		reg32 = 0x01000000;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3040, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3040,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-	
+
 		reg32 = 0x00ff;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x2014, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x2014,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-	
+
 		reg32 = 0x04040404;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3028, 
+		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x3028,
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-		
+
 
 		reg8[0] = 0x90;
 		reg8[1] = 0xE2;
@@ -2913,7 +2913,7 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 
 		reg8[0] = 0x40;
 		reg8[1] = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-			  	  AX_MAC_LSO_ERR_EN;
+				  AX_MAC_LSO_ERR_EN;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					2, 2, reg8);
@@ -2953,7 +2953,7 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 
 		reg8[0] = 0xFA;
 		reg8[1] = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-			  	  AX_MAC_LSO_ERR_EN;
+				  AX_MAC_LSO_ERR_EN;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					2, 2, reg8);
@@ -3363,27 +3363,27 @@ static void ax_update_pkt_buff(struct frag_pkt *curr, struct pkt_buff *pb)
 
 static unsigned char *ax_reassemble_skb(struct pkt_buff *pb)
 {
-    struct frag_pkt *tmp = pb->head;
-    int data_len = 0;
-    unsigned char *buffer, *buf_ptr;
+	struct frag_pkt *tmp = pb->head;
+	int data_len = 0;
+	unsigned char *buffer, *buf_ptr;
 
-    buffer = kmalloc(pb->total_len, GFP_ATOMIC);
-    if (!buffer) {
-        kfree(buffer);
-        goto next;
-    }
-    buf_ptr = buffer;
+	buffer = kmalloc(pb->total_len, GFP_ATOMIC);
+	if (!buffer) {
+		kfree(buffer);
+		goto next;
+	}
+	buf_ptr = buffer;
 	_print_complete_pb(pb);
-    while (tmp) {
-        data_len = tmp->pkt_len;
-        memcpy(buf_ptr, tmp->data, data_len);
-        buf_ptr += data_len;
-        tmp = tmp->next;
-    }
-    ax_reset_pkt_buff(pb);
+	while (tmp) {
+		data_len = tmp->pkt_len;
+		memcpy(buf_ptr, tmp->data, data_len);
+		buf_ptr += data_len;
+		tmp = tmp->next;
+	}
+	ax_reset_pkt_buff(pb);
 
 next:
-    return buffer;
+	return buffer;
 }
 
 static void ax_init_fpkt(struct frag_pkt *fpkt, struct _179a_rx_pkt_header *pkt_hdr)
@@ -3412,18 +3412,18 @@ static void ax_init_fpkt(struct frag_pkt *fpkt, struct _179a_rx_pkt_header *pkt_
 
 static void _print_complete_pb(struct pkt_buff *pb)
 {
-        if (!pb) {
-                printk(KERN_WARNING "print_complete_pb: pkt_buff is NULL\n");
-                return;
-        }
+		if (!pb) {
+				printk(KERN_WARNING "print_complete_pb: pkt_buff is NULL\n");
+				return;
+		}
 
 	struct frag_pkt *tmp = pb->head;
 	unsigned char smd;
 	u8 smd_index, cnt, crcg, mcrcg;
-	
+
 	printk(KERN_DEBUG "*** complete [len: %d] ***\n", pb->len);
 
-	while (tmp) {		
+	while (tmp) {
 		smd = (tmp->smd == 1) ? 's' : 'c';
 		smd_index = tmp->smd_index;
 		cnt = tmp->p_frag_cnt;
@@ -3444,7 +3444,7 @@ static void rx_coe_status_append(struct sk_buff *skb, u16 coe_status)
 	if (!memcmp(skb->data, static_DA_SA, 6) ||
 	    !memcmp(&skb->data[6], &static_DA_SA[6], 5)) {
 		struct rx_coe_status coe = { 0 };
-		
+
 		coe.TCOMatch = (coe_status & 0x100) ? 1 : 0;
 		coe.NodeIdMatch = (coe_status & 0x200) ? 1 : 0;
 		coe.VlanPkt = (coe_status & 0x400) ? 1 : 0;
@@ -3502,7 +3502,7 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	rx_hdroffset = rx_header.hdr_off;
 	pkt_count = rx_header.pkt_cnt;
 	expected_hdr_offset = (actual_length - ((pkt_count + 1) * 8));
-	if (((expected_hdr_offset != rx_hdroffset) && 
+	if (((expected_hdr_offset != rx_hdroffset) &&
 		 ((expected_hdr_offset - rx_hdroffset) % 16) != 0) ||
 	    (rx_hdroffset >= desc->urb->actual_length) ||
 	    (pkt_count == 0)) {
@@ -3557,7 +3557,7 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 		skb_put(skb, pkt_len);
 		memcpy(skb->data, rx_data + ((axdev->ipalign) ? 2 : 0), pkt_len);
 		if (netdev->features & NETIF_F_RXCSUM){
-        ax88179a_rx_checksum(skb, &pkt_hdr);
+		ax88179a_rx_checksum(skb, &pkt_hdr);
 		}
 
 		if (pkt_hdr.vlan_ind)
@@ -3603,7 +3603,7 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	struct _179a_rx_header rx_header;
 	const u32 actual_length = desc->urb->actual_length;
 	u8 *rx_data;
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 	u8 *skb_tmp_data = NULL;
 	int i = 0;
 #endif
@@ -3622,7 +3622,7 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	rx_hdroffset = rx_header.hdr_off;
 	pkt_count = rx_header.pkt_cnt;
 	expected_hdr_offset = (actual_length - ((pkt_count + 1) * 8));
-	if (((expected_hdr_offset != rx_hdroffset) && 
+	if (((expected_hdr_offset != rx_hdroffset) &&
 		 ((expected_hdr_offset - rx_hdroffset) % 16) != 0) ||
 	    (rx_hdroffset >= desc->urb->actual_length) ||
 	    (pkt_count == 0)) {
@@ -3633,7 +3633,7 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 
 	pkt_hdr_ptr = ((u8 *)desc->head) + rx_hdroffset;
 
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 	rx_data = (u8 *)desc->head;
 	skb_tmp_data = rx_data;
 #else
@@ -3672,14 +3672,14 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			pkt_len = raw_len - align_pad;
 		}
 
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 		fpkt->pkt_len = pkt_len;
 		ax_init_fpkt(fpkt, &pkt_hdr);
 
 		if (fpkt->preempted) {
 			fpkt->data = (unsigned char *)rx_data;
 			fpkt->pkt_len = pkt_len;
-			printk("preempted: 0x%x | smd: 0x%x | p_frag_cnt: 0x%x\n", 
+			printk("preempted: 0x%x | smd: 0x%x | p_frag_cnt: 0x%x\n",
 				fpkt->preempted, fpkt->smd, fpkt->p_frag_cnt);
 			ax_update_pkt_buff(fpkt, axdev->pb);
 		}
@@ -3688,7 +3688,7 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			_print_raw((u8 *)rx_data, 64);
 			goto find_next_rx;
 		}
-		
+
 		if (fpkt->mcrcg)
 			goto find_next_rx;
 
@@ -3709,7 +3709,7 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 		}
 
 		skb_put(skb, pkt_len);
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 		memcpy(skb->data, skb_tmp_data, pkt_len);
 #else
 		memcpy(skb->data, rx_data + ((axdev->ipalign) ? 2 : 0), pkt_len);
@@ -3719,10 +3719,10 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 		pkt_len = skb->len;
 #endif
 		if (netdev->features & NETIF_F_RXCSUM){
-        ax88179a_rx_checksum(skb, &pkt_hdr);
+		ax88179a_rx_checksum(skb, &pkt_hdr);
 		}
 
-#ifndef ENABLE_COE 
+#ifndef ENABLE_COE
 		if (pkt_hdr.vlan_ind)
 			__vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q),
 						     pkt_hdr.vlan_tag & VLAN_VID_MASK);
@@ -3742,7 +3742,7 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 #endif
 			*work_done += 1;
 			stats->rx_packets++;
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 			stats->rx_bytes += axdev->pb->total_len;
 #else
 			stats->rx_bytes += pkt_len;
@@ -3752,7 +3752,7 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 		}
 
 find_next_rx:
-#ifdef ENABLE_RX_PREEMPT 
+#ifdef ENABLE_RX_PREEMPT
 		skb_tmp_data += (pkt_len + 7) & 0x7FFF8;
 		i++;
 #endif
@@ -3953,7 +3953,7 @@ static int ax88179a_system_suspend(struct ax_device *axdev)
 #endif
 
 #ifdef ENABLE_SUSPEND_LP
-	ax_write_cmd_nopm(axdev, AX88179A_WAKEUP_SETTING, 0, 
+	ax_write_cmd_nopm(axdev, AX88179A_WAKEUP_SETTING, 0,
 				EPHY_LOW_POWER_EN, 0, NULL);
 #else
 	ax_write_cmd_nopm(axdev, AX88179A_WAKEUP_SETTING, 0, 0, 0, NULL);
@@ -4099,7 +4099,7 @@ static int ax88179a_runtime_resume(struct ax_device *axdev)
 		medium_mode |= AX_MEDIUM_FULL_DUPLEX;
 
 	medium_mode |= AX_MEDIUM_RECEIVE_EN | AX_MEDIUM_RXFLOW_CTRLEN |
-		       	   AX_MEDIUM_TXFLOW_CTRLEN;
+			   AX_MEDIUM_TXFLOW_CTRLEN;
 	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2,
 			  &medium_mode);
 

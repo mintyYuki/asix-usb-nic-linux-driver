@@ -216,9 +216,9 @@ struct _ax_ioctl_command {
 };
 
 #define SWAP_32(val)	(((val >> 24) & 0x000000FF) | \
-			 			 ((val >>  8) & 0x0000FF00) | \
-			 			 ((val <<  8) & 0x00FF0000) | \
-			 			 ((val << 24) & 0xFF000000))
+						 ((val >>  8) & 0x0000FF00) | \
+						 ((val <<  8) & 0x00FF0000) | \
+						 ((val << 24) & 0xFF000000))
 #define SWAP_16(val)    ((val >> 8) & 0x00FF) | \
                          ((val <<  8) & 0xFF00)
 

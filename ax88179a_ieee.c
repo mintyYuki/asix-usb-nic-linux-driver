@@ -339,9 +339,9 @@ static int scan_ax_device(struct ifreq *ifr, int inet_sock)
 				dev_exist = 1;
 				break;
 			}
-			if (strncmp((const char *)ioctl_cmd.sig, 
+			if (strncmp((const char *)ioctl_cmd.sig,
 					AX88279A_DRV_NAME,
-			    	strlen(AX88279A_DRV_NAME)) == 0) {
+				strlen(AX88279A_DRV_NAME)) == 0) {
 				dev_exist = 1;
 				break;
 			}

@@ -125,7 +125,7 @@ static int writeefuse_func(struct ax_command_info *info);
 static int readefuse_func(struct ax_command_info *info);
 static int reload_func(struct ax_command_info *info);
 static int scan_ax_device(struct ifreq *ifr, int inet_sock);
-static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock, 
+static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock,
 	struct ifreq **ifr_list, unsigned int *infe_num);
 
 struct _command_list ax88179a_cmd_list[] = {
@@ -517,44 +517,44 @@ static int read_mac_address(struct ax_command_info *info, unsigned char *mac)
 
 static int read_serial_number(struct ax_command_info *info, unsigned char *serial_number)
 {
-    struct ifreq *ifr = (struct ifreq *)info->ifr;
-    struct _ax_ioctl_command ioctl_cmd;
-    struct _ef_data_struct efuse[EFUSE_NUM_BLOCK];
-    int ret, i;
+	struct ifreq *ifr = (struct ifreq *)info->ifr;
+	struct _ax_ioctl_command ioctl_cmd;
+	struct _ef_data_struct efuse[EFUSE_NUM_BLOCK];
+	int ret, i;
 
-    DEBUG_PRINT("=== %s - Start\n", __func__);
+	DEBUG_PRINT("=== %s - Start\n", __func__);
 
-    ret = scan_ax_device(ifr, info->inet_sock);
-    if (ret < 0) {
-        PRINT_SCAN_DEV_FAIL;
-        return ret;
-    }
+	ret = scan_ax_device(ifr, info->inet_sock);
+	if (ret < 0) {
+		PRINT_SCAN_DEV_FAIL;
+		return ret;
+	}
 
-    ioctl_cmd.ioctl_cmd = AX88179A_DUMP_EFUSE;
-    ioctl_cmd.flash.length = 20;
-	ioctl_cmd.ax_cmd_sig = AX_PRIV_SIGNATURE;   
+	ioctl_cmd.ioctl_cmd = AX88179A_DUMP_EFUSE;
+	ioctl_cmd.flash.length = 20;
+	ioctl_cmd.ax_cmd_sig = AX_PRIV_SIGNATURE;
 	ifr->ifr_data = (caddr_t)&ioctl_cmd;
 
-    for (i = EFUSE_NUM_BLOCK - 1; i > 0; i--) {
-        ioctl_cmd.flash.offset = i;
-        ioctl_cmd.flash.buf = (unsigned char *)&efuse[i];
+	for (i = EFUSE_NUM_BLOCK - 1; i > 0; i--) {
+		ioctl_cmd.flash.offset = i;
+		ioctl_cmd.flash.buf = (unsigned char *)&efuse[i];
 
-        ret = ioctl(info->inet_sock, AX_PRIVATE, ifr);
-        if (ret < 0) {
-            PRINT_IOCTL_FAIL(ret);
-            return ret;
-        }
+		ret = ioctl(info->inet_sock, AX_PRIVATE, ifr);
+		if (ret < 0) {
+			PRINT_IOCTL_FAIL(ret);
+			return ret;
+		}
 
-        if (efuse[i].ef_data.type04.type.type == EF_TYPE_04) {
-            memcpy(serial_number, efuse[i].ef_data.type04.serial, sizeof(efuse[i].ef_data.type04.serial));
-            serial_number[sizeof(efuse[i].ef_data.type04.serial) - 1] = '\0';
-            return SUCCESS;
-        }
-    }
+		if (efuse[i].ef_data.type04.type.type == EF_TYPE_04) {
+			memcpy(serial_number, efuse[i].ef_data.type04.serial, sizeof(efuse[i].ef_data.type04.serial));
+			serial_number[sizeof(efuse[i].ef_data.type04.serial) - 1] = '\0';
+			return SUCCESS;
+		}
+	}
 
-    fprintf(stderr, "%s: No serial number found in eFuse\n", __func__);
+	fprintf(stderr, "%s: No serial number found in eFuse\n", __func__);
 
-    return -FAIL_GENERIAL_ERROR;
+	return -FAIL_GENERIAL_ERROR;
 }
 static int readversion_func(struct ax_command_info *info)
 {
@@ -576,7 +576,7 @@ static int readversion_func(struct ax_command_info *info)
 			}
 		}
 	}
-	
+
 	ifr_list = malloc(INFE_MAX_NUM * sizeof(struct ifreq*));
 	if (!ifr_list) {
 		PRINT_ALLCATE_MEM_FAIL;
@@ -598,7 +598,7 @@ static int readversion_func(struct ax_command_info *info)
 
 		ret = read_version(info, version);
 		if (ret == SUCCESS)
-			printf("%s Firmware Version: %s\n", 
+			printf("%s Firmware Version: %s\n",
 				info->ifr->ifr_name, version);
 
 		usleep(20000);
@@ -646,7 +646,7 @@ static int readmac_func(struct ax_command_info *info)
 	}
 	for (dev_num = 0; dev_num < INFE_MAX_NUM; dev_num++)
 		ifr_list[dev_num] = malloc(sizeof(struct ifreq));
-	
+
 	ret = scan_ax_multi_device(ifr, info->inet_sock, ifr_list, &dev_cnt);
 	if (ret < 0) {
 		PRINT_SCAN_DEV_FAIL;
@@ -680,27 +680,27 @@ out:
 
 static int readserial_func(struct ax_command_info *info)
 {
-    unsigned char serial_number[19] = {0};
-    int i, ret;
+	unsigned char serial_number[19] = {0};
+	int i, ret;
 
-    DEBUG_PRINT("=== %s - Start\n", __func__);
+	DEBUG_PRINT("=== %s - Start\n", __func__);
 
-    if (info->argc != 2) {
-        for (i = 0; ax88179a_cmd_list[i].cmd != NULL; i++) {
-            if (strncmp(info->argv[1], ax88179a_cmd_list[i].cmd,
+	if (info->argc != 2) {
+		for (i = 0; ax88179a_cmd_list[i].cmd != NULL; i++) {
+			if (strncmp(info->argv[1], ax88179a_cmd_list[i].cmd,
                         strlen(ax88179a_cmd_list[i].cmd)) == 0) {
-                printf("%s%s\n", ax88179a_cmd_list[i].help_ins,
+				printf("%s%s\n", ax88179a_cmd_list[i].help_ins,
                        ax88179a_cmd_list[i].help_desc);
-                return -FAIL_INVALID_PARAMETER;
-            }
-        }
-    }
+				return -FAIL_INVALID_PARAMETER;
+			}
+		}
+	}
 
-    ret = read_serial_number(info, serial_number);
-    if (ret == SUCCESS)
-        printf("Serial Number: %s\n", serial_number);
+	ret = read_serial_number(info, serial_number);
+	if (ret == SUCCESS)
+		printf("Serial Number: %s\n", serial_number);
 
-    return ret;
+	return ret;
 }
 
 static int write_flash(struct ax_command_info *info, unsigned char *data,
@@ -816,7 +816,7 @@ static int sw_reset(struct ax_command_info *info)
 }
 
 /*Control device state*/
-static int set_if_state(struct ax_command_info *info, 
+static int set_if_state(struct ax_command_info *info,
 		int inet_sock, int up)
 {
 	int ret;
@@ -877,7 +877,7 @@ static int writeflash_func(struct ax_command_info *info)
 					return -FAIL_INVALID_PARAMETER;
 				}
 			}
-		}	
+		}
 	}
 
 	ifr_list = malloc(INFE_MAX_NUM * sizeof(struct ifreq*));
@@ -916,8 +916,8 @@ static int writeflash_func(struct ax_command_info *info)
 			set_if_state(info, info->inet_sock, 0);
 
 			restart_if_flag = true;
-		} else 
-			memcpy(ifr_entry[dev_num], ifr_list[dev_num], 
+		} else
+			memcpy(ifr_entry[dev_num], ifr_list[dev_num],
 				sizeof(struct ifreq));
 	}
 
@@ -939,13 +939,13 @@ static int writeflash_func(struct ax_command_info *info)
 		if (errno != EPIPE)
 			goto out;
 	}
-	/*After boot to ROM, the device names might be changed. 
+	/*After boot to ROM, the device names might be changed.
 	  As a result, program will rescan device*/
 	rescan_dev_cnt = write_cnt;
 	write_cnt = 0;
 	while (rescan_dev_cnt != write_cnt) {
 		/*Retry several times make sure the device number is correct*/
-		ret = scan_ax_multi_device(ifr, info->inet_sock, 
+		ret = scan_ax_multi_device(ifr, info->inet_sock,
 				ifr_entry, &write_cnt);
 		if (ret < 0) {
 			PRINT_SCAN_DEV_FAIL;
@@ -953,7 +953,7 @@ static int writeflash_func(struct ax_command_info *info)
 		}
 		DEBUG_PRINT("=== Recan Device List:\n");
 		for (dev_num = 0; dev_num < write_cnt; dev_num++)
-			DEBUG_PRINT("\t=== Device%u, %s\n", 
+			DEBUG_PRINT("\t=== Device%u, %s\n",
 				dev_num, ifr_entry[dev_num]->ifr_name);
 		if (retry_time > RETRY_SCAN_DEVICE) {
 			PRINT_SCAN_DEV_FAIL;
@@ -969,7 +969,7 @@ static int writeflash_func(struct ax_command_info *info)
 		info->ifr = ifr_entry[dev_num];
 
 		ret = erase_flash(info);
-		if (ret < 0) 
+		if (ret < 0)
 			goto fail;
 
 		pFile = fopen(info->argv[2], "rb");
@@ -1052,7 +1052,7 @@ static int writeflash_func(struct ax_command_info *info)
 	ret = scan_ax_multi_device(ifr, info->inet_sock, ifr_entry, &write_cnt);
 	DEBUG_PRINT("=== Rescan Device List:\n");
 	for (dev_num = 0; dev_num < write_cnt; dev_num++)
-		DEBUG_PRINT("\t=== Device%u, %s\n", 
+		DEBUG_PRINT("\t=== Device%u, %s\n",
 			dev_num, ifr_entry[dev_num]->ifr_name);
 	if (ret < 0) {
 		PRINT_SCAN_DEV_FAIL;
@@ -1068,7 +1068,7 @@ static int writeflash_func(struct ax_command_info *info)
 			if (memcmp(fw_version, r_version, FW_VER_CHECK_LEN) != 0)
 				goto fail;
 		}
-		printf("Program the Flash Succeed on %s, FW Version: %s\n", 
+		printf("Program the Flash Succeed on %s, FW Version: %s\n",
 			ifr_entry[dev_num]->ifr_name, fw_version);
 
 		autosuspend_enable(info, 1);
@@ -1175,12 +1175,12 @@ static int __find_efuse_index(struct _ef_data_struct *efuse,
 
 			/*If the first 4 elements of block are 0xFF, block is invaild*/
 			inv = 0;
-			for (j = 0; j < 4; j++) 
+			for (j = 0; j < 4; j++)
 				if (block[j] == 0xFF)
 					inv++;
-			if (inv == 4) 
+			if (inv == 4)
 				continue;
-			
+
 			/*Check csum if neccessary,
 			  csum need to check when using dump data*/
 			if (check_csum)
@@ -1234,7 +1234,7 @@ static int change_para_manufacture(struct _ef_data_struct *efuse, char *manufac)
 	return SUCCESS;
 }
 
-static int change_para_productstr(struct _ef_data_struct *efuse, 
+static int change_para_productstr(struct _ef_data_struct *efuse,
 		char *productstr)
 {
 	int index, i;
@@ -1298,7 +1298,7 @@ static int change_wol(struct _ef_data_struct *efuse, char *wol)
 		if (i == 0 && bit_value == 1) { // Disable Remote Wakeup
 			dwolEn = 1;
 			efuse[index].ef_data.type15.flag1 &= ~0x01;
-			break; 
+			break;
 		}
 		if (i == 1 && bit_value == 1) { // PME Enable
 			pmeEn = 1;
@@ -1358,7 +1358,7 @@ static void set_led(struct _ef_data_struct *efuse, char *led, int led_num)
 	checksum_efuse_block((unsigned char *)efuse);
 }
 
-static int string_to_num(int c) 
+static int string_to_num(int c)
 {
 	if ('0' <= c && c <= '9')
 		return c - '0';
@@ -1369,7 +1369,7 @@ static int string_to_num(int c)
 	return -1;
 }
 
-static int load_efuse_by_byte(FILE *pFile, unsigned int *out) 
+static int load_efuse_by_byte(FILE *pFile, unsigned int *out)
 {
 	int c;
 	int hi, lo;
@@ -1386,7 +1386,7 @@ static int load_efuse_by_byte(FILE *pFile, unsigned int *out)
 		ungetc(c, pFile);
 		return 0;
 	}
-	
+
 	/*Get second digit*/
 	c = fgetc(pFile);
 	lo = string_to_num(c);
@@ -1427,17 +1427,17 @@ static int load_efuse_from_file(char *file_path, unsigned char *data)
 
 		for (j = 3; j >= 0; j--) {
 			unsigned int tmp;
-			
+
 			size = load_efuse_by_byte(pFile, &tmp);
 			if (size == EOF) {
 				ret = SUCCESS;
 				goto out;
-			} else if (size != 1) { 
+			} else if (size != 1) {
 				fprintf(stderr, "%s: Read invalid value from %s.\n",
 					__func__, file_path);
 				ret = -FAIL_LOAD_FILE;
 				goto out;
-			} 
+			}
 			data[i + j] = tmp & 0xFF;
 		}
 	}
@@ -1523,7 +1523,7 @@ static int find_empty_block_index(struct _ef_data_struct *efuse)
 	return (i == EFUSE_NUM_BLOCK) ? -1 : i;
 }
 
-static void get_avl_efuse_blk_num(struct _ef_data_struct *efuse) 
+static void get_avl_efuse_blk_num(struct _ef_data_struct *efuse)
 {
 	int empty_idx;
 
@@ -1532,7 +1532,7 @@ static void get_avl_efuse_blk_num(struct _ef_data_struct *efuse)
 		printf("[WARNING] No eFuse blocks are available\n");
 		return;
 	}
-	printf("[INFO] %d eFuse blocks are still available.\n", 
+	printf("[INFO] %d eFuse blocks are still available.\n",
 					EFUSE_NUM_BLOCK - empty_idx);
 }
 
@@ -1576,7 +1576,7 @@ static int merge_efuse(struct _ef_data_struct *dump_efuse,
 			prog_data_num++;
 	}
 
-	/*If the numbers of program data is bigger than remain efuse, 
+	/*If the numbers of program data is bigger than remain efuse,
 	  function return fail*/
 	if (prog_data_num > (EFUSE_NUM_BLOCK - dump_empty_index)) {
 		fprintf(stderr, "%s: Non enough block to write.\n", __func__);
@@ -1592,7 +1592,7 @@ static int merge_efuse(struct _ef_data_struct *dump_efuse,
 
 		if (prog_efuse[i].ef_data.type01.type.type == EF_TYPE_REV)
 			break;
-		
+
 		ret = check_efuse_block_valid(block);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -1684,7 +1684,7 @@ prog_efuse is the data to be written to efuse.
 */
 static void get_efuse_write_data(struct _ef_data_struct *prog_efuse,
 					struct _ef_data_struct *efuse,
-			       	struct __wefuse *par, bool check_csum)
+				struct __wefuse *par, bool check_csum)
 {
 	int data_efuse_index = EFUSE_START_BLOCK;
 	int index = -1;
@@ -1693,7 +1693,7 @@ static void get_efuse_write_data(struct _ef_data_struct *prog_efuse,
 
 	if (par->mac_address) {
 		index = __find_efuse_index(efuse, EF_TYPE_01, check_csum);
-		/*	If the index returns a value less than 0, 
+		/*	If the index returns a value less than 0,
 			it means that there is no value of this type in the file.
 			Therefore, use sample value.*/
 		if (index < 0) {
@@ -1702,7 +1702,7 @@ static void get_efuse_write_data(struct _ef_data_struct *prog_efuse,
 				if (!strcasecmp(par->device , "AX88179A") ||
 					!strcasecmp(par->device , "AX88179B"))
 					prog_efuse[data_efuse_index].ef_data.type01.bcdDevice = htobe16(0x0200);
-				else if (!strcasecmp(par->device , "AX88772D") || 
+				else if (!strcasecmp(par->device , "AX88772D") ||
 					!strcasecmp(par->device , "AX88772E"))
 					prog_efuse[data_efuse_index].ef_data.type01.bcdDevice = htobe16(0x0300);
 			}
@@ -1713,7 +1713,7 @@ static void get_efuse_write_data(struct _ef_data_struct *prog_efuse,
 	}
 	if (par->manufacture) {
 		index = __find_efuse_index(efuse, EF_TYPE_02, check_csum);
-		if (index < 0) 
+		if (index < 0)
 			memcpy(&prog_efuse[data_efuse_index++], sample_type2, EF_TYPE_STRUCT_SIZE_02);
 		else
 			memcpy(&prog_efuse[data_efuse_index++], &efuse[index], EF_TYPE_STRUCT_SIZE_02);
@@ -1724,16 +1724,16 @@ static void get_efuse_write_data(struct _ef_data_struct *prog_efuse,
 		if (index < 0) {
 			if (par->device) {
 				if (!strcasecmp(par->device , "AX88179A"))
-					memcpy(&prog_efuse[data_efuse_index], sample_type3_179A, 
+					memcpy(&prog_efuse[data_efuse_index], sample_type3_179A,
 						EF_TYPE_STRUCT_SIZE_03);
 				else if (!strcasecmp(par->device , "AX88179B"))
-					memcpy(&prog_efuse[data_efuse_index], sample_type3_179B, 
+					memcpy(&prog_efuse[data_efuse_index], sample_type3_179B,
 						EF_TYPE_STRUCT_SIZE_03);
 				else if (!strcasecmp(par->device , "AX88772D"))
-					memcpy(&prog_efuse[data_efuse_index], sample_type3_772D, 
+					memcpy(&prog_efuse[data_efuse_index], sample_type3_772D,
 						EF_TYPE_STRUCT_SIZE_03);
-			 	else if (!strcasecmp(par->device , "AX88772E"))
-					memcpy(&prog_efuse[data_efuse_index], sample_type3_772E, 
+				else if (!strcasecmp(par->device , "AX88772E"))
+					memcpy(&prog_efuse[data_efuse_index], sample_type3_772E,
 						EF_TYPE_STRUCT_SIZE_03);
 			}
 		} else {
@@ -1744,7 +1744,7 @@ static void get_efuse_write_data(struct _ef_data_struct *prog_efuse,
 
 	if (par->serial_num) {
 		index = __find_efuse_index(efuse, EF_TYPE_04, check_csum);
-		if (index < 0) 
+		if (index < 0)
 			memcpy(&prog_efuse[data_efuse_index++], sample_type4, EF_TYPE_STRUCT_SIZE_04);
 		else
 			memcpy(&prog_efuse[data_efuse_index++], &efuse[index], EF_TYPE_STRUCT_SIZE_04);
@@ -1758,7 +1758,7 @@ static void get_efuse_write_data(struct _ef_data_struct *prog_efuse,
 
 	if (par->wol) {
 		index = __find_efuse_index(efuse, EF_TYPE_15, check_csum);
-		if (index < 0) 
+		if (index < 0)
 			memcpy(&prog_efuse[data_efuse_index++], sample_type15, EF_TYPE_STRUCT_SIZE_15);
 		else
 			memcpy(&prog_efuse[data_efuse_index++], &efuse[index], EF_TYPE_STRUCT_SIZE_15);
@@ -1793,7 +1793,7 @@ static int __check_led_parameter(char *led)
 		if (!isxdigit(*led++))
 			return 1;
 	} while (*led);
-	
+
 	return 0;
 }
 
@@ -1812,8 +1812,8 @@ static int __check_wefuse_parameter(struct __wefuse *par)
 	return 0;
 }
 
-static int usb_cmd_func(struct ax_command_info *info, 
-				unsigned int ops, unsigned int cmd, unsigned int value, 
+static int usb_cmd_func(struct ax_command_info *info,
+				unsigned int ops, unsigned int cmd, unsigned int value,
 				unsigned int index, unsigned int size, unsigned int *data)
 {
 	struct ifreq *ifr = (struct ifreq *)info->ifr;
@@ -1837,7 +1837,7 @@ static int usb_cmd_func(struct ax_command_info *info,
 	usb_cmd->index = index;
 	usb_cmd->size = size;
 
-	if (usb_cmd->ops > USB_WRITE_OPS) 
+	if (usb_cmd->ops > USB_WRITE_OPS)
 		return -FAIL_INVALID_PARAMETER;
 
 	if (usb_cmd->ops == USB_WRITE_OPS)
@@ -1870,7 +1870,7 @@ static int usb_cmd_func(struct ax_command_info *info,
 	return SUCCESS;
 }
 
-static int get_dev_desc(struct ax_command_info *info, 
+static int get_dev_desc(struct ax_command_info *info,
 						struct _ax_dev_desc* ax_dev_desc)
 {
 	struct ifreq *ifr = (struct ifreq *)info->ifr;
@@ -1895,7 +1895,7 @@ static int get_dev_desc(struct ax_command_info *info,
 	return SUCCESS;
 }
 
-static int __check_dev_name(struct ax_command_info *info, char* dev_name) 
+static int __check_dev_name(struct ax_command_info *info, char* dev_name)
 {
 	unsigned int product_id;
 	struct _ax_dev_desc ax_dev_desc;
@@ -1906,16 +1906,16 @@ static int __check_dev_name(struct ax_command_info *info, char* dev_name)
 
 	/*Get product BCD ID*/
 	get_dev_desc(info, &ax_dev_desc);
-	DEBUG_PRINT("=== %s device description: 0x%04x\n", 
+	DEBUG_PRINT("=== %s device description: 0x%04x\n",
 				__func__, ax_dev_desc.bcd_id);
 
 	if (ax_dev_desc.bcd_id == 0x0200) {
 		if ((!strcasecmp(dev_name, "AX88179A") && (product_id < 0x4)) ||
-			(!strcasecmp(dev_name, "AX88179B") && (product_id == 0x4))) 
+			(!strcasecmp(dev_name, "AX88179B") && (product_id == 0x4)))
 			return SUCCESS;
 	} else if (ax_dev_desc.bcd_id == 0x0300) {
 		if ((!strcasecmp(dev_name, "AX88772D") && (product_id < 0x4)) ||
-			(!strcasecmp(dev_name, "AX88772E") && (product_id == 0x4))) 
+			(!strcasecmp(dev_name, "AX88772E") && (product_id == 0x4)))
 			return SUCCESS;
 	}
 	fprintf(stderr, "%s, Fail: Device name incorrect.\n", __func__);
@@ -1923,8 +1923,8 @@ static int __check_dev_name(struct ax_command_info *info, char* dev_name)
 	return -FAIL_IVALID_VALUE;
 }
 
-static int get_file_prog_data(struct ax_command_info *info, 
-				struct _ef_data_struct *prog_efuse, 
+static int get_file_prog_data(struct ax_command_info *info,
+				struct _ef_data_struct *prog_efuse,
 				struct _ef_data_struct *file_efuse) {
 	int i, j;
 	int inv;
@@ -1941,12 +1941,12 @@ static int get_file_prog_data(struct ax_command_info *info,
 
 		/*If the first 4 elements of block are 0xFF, block is invaild*/
 		inv = 0;
-		for (j = 0; j < 4; j++) 
+		for (j = 0; j < 4; j++)
 			if (block[j] == 0xFF)
 				inv++;
-		if (inv == 4) 
+		if (inv == 4)
 			continue;
-		
+
 		if (file_efuse[i].ef_data.type01.type.type == EF_TYPE_REV)
 			break;
 
@@ -1954,7 +1954,7 @@ static int get_file_prog_data(struct ax_command_info *info,
 		checksum_efuse_block((unsigned char *)&file_efuse[i]);
 		memcpy(&prog_efuse[index++], &file_efuse[i], EF_DATA_STRUCT_SIZE);
 	}
-	
+
 	/*Get device mac address and set into prog data*/
 	ret = read_mac_address(info, (unsigned char*)mac);
 	if (ret < 0) {
@@ -1965,7 +1965,7 @@ static int get_file_prog_data(struct ax_command_info *info,
 
 	for (i = 0; i < 6; i++)
 		mac_address[i] = mac[i];
-	
+
 	ret = change_mac_address(prog_efuse, mac_address);
 	if (ret < 0) {
 		printf("[INFO] No need to set MAC address\n");
@@ -1979,7 +1979,7 @@ static int get_file_prog_data(struct ax_command_info *info,
 			"%s: Get device's descriptor failed.\n", __func__);
 		return ret;
 	}
-	
+
 	ret = change_serial_number(prog_efuse, ax_dev_desc.serial_num);
 	if (ret < 0) {
 		printf("[INFO] No need to set serial number\n");
@@ -1994,7 +1994,7 @@ static int writeefuse_func(struct ax_command_info *info)
 	struct ifreq *ifr = (struct ifreq *)info->ifr;
 	struct _ef_data_struct *file_efuse = NULL;
 	struct _ef_data_struct *dump_efuse = NULL;
-	struct _ef_data_struct *prog_efuse = NULL; 
+	struct _ef_data_struct *prog_efuse = NULL;
 	int i, c, ret;
 	struct __wefuse argument = {0};
 	void *buf = NULL;
@@ -2060,14 +2060,14 @@ static int writeefuse_func(struct ax_command_info *info)
 			DEBUG_PRINT("%s \r\n", argument.led1);
 			dir_write_file_flag = false;
 			if (__check_led_parameter(argument.led1))
-				return print_msg("wefuse");			
+				return print_msg("wefuse");
 			break;
 		case 'p':
-			argument.device = optarg; 
+			argument.device = optarg;
 			DEBUG_PRINT("%s \r\n", argument.device);
 			if (__check_dev_name(info, argument.device))
 				return print_msg("wefuse");
-			break;	
+			break;
 		case 'f':
 			argument.file_path = optarg;
 			DEBUG_PRINT("%s \r\n", argument.file_path);
@@ -2144,7 +2144,7 @@ static int writeefuse_func(struct ax_command_info *info)
 	}
 
 	if (argument.manufacture) {
-		ret = change_para_manufacture(prog_efuse, 
+		ret = change_para_manufacture(prog_efuse,
 					argument.manufacture);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -2155,7 +2155,7 @@ static int writeefuse_func(struct ax_command_info *info)
 	}
 
 	if (argument.product_string) {
-		ret = change_para_productstr(prog_efuse, 
+		ret = change_para_productstr(prog_efuse,
 				argument.product_string);
 		if (ret < 0) {
 			fprintf(stderr,
@@ -2254,7 +2254,7 @@ static int writeefuse_func(struct ax_command_info *info)
 	if (ret < 0)
 		goto fail;
 
-	if (memcmp(file_efuse, dump_efuse, 
+	if (memcmp(file_efuse, dump_efuse,
 				(EF_DATA_STRUCT_SIZE * EFUSE_NUM_BLOCK))) {
 		fprintf(stderr, "%s: Comparing efuse failed.\n", __func__);
 		ret = -FAIL_EFUSE_WRITE;
@@ -2263,7 +2263,7 @@ static int writeefuse_func(struct ax_command_info *info)
 #endif
 
 	ret = SUCCESS;
-	
+
 fail:
 	get_avl_efuse_blk_num(dump_efuse);
 
@@ -2310,7 +2310,7 @@ static int readefuse_func(struct ax_command_info *info)
 		}
 	}
 
-	dump_efuse = (struct _ef_data_struct *)malloc(EF_DATA_STRUCT_SIZE * 
+	dump_efuse = (struct _ef_data_struct *)malloc(EF_DATA_STRUCT_SIZE *
 					EFUSE_NUM_BLOCK);
 	if (!dump_efuse) {
 		PRINT_ALLCATE_MEM_FAIL;
@@ -2357,7 +2357,7 @@ fail:
 		fclose(pFile);
 
 	autosuspend_enable(info, 1);
-	
+
 	return ret;
 }
 
@@ -2385,7 +2385,7 @@ static int reload_func(struct ax_command_info *info)
 	}
 
 	DEBUG_PRINT("=== %s - Start\n", __func__);
-	
+
 	ifr_list = malloc(INFE_MAX_NUM * sizeof(struct ifreq*));
 	if (!ifr_list) {
 		PRINT_ALLCATE_MEM_FAIL;
@@ -2502,14 +2502,14 @@ static int scan_ax_device(struct ifreq *ifr, int inet_sock)
 	return SUCCESS;
 }
 
-static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock, 
-	struct ifreq **ifr_list, unsigned int *infe_num) 
+static int scan_ax_multi_device(struct ifreq *ifr, int inet_sock,
+	struct ifreq **ifr_list, unsigned int *infe_num)
 {
 	unsigned int retry;
 	unsigned int infe_cnt = 0;
 	bool rec_infe_flag = true;
 	int i;
-	
+
 	DEBUG_PRINT("=== %s - Start\n", __func__);
 
 	for (retry = 0; retry < SCAN_DEV_MAX_RETRY; retry++) {
