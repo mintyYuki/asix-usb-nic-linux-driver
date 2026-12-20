@@ -1738,8 +1738,11 @@ static int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	reg8 = 	AX_RXCOE_IP 	| 
 			AX_RXCOE_TCP	| 
 			AX_RXCOE_UDP 	|
-	      	AX_RXCOE_TCPV6 	| 
-		   	AX_RXCOE_UDPV6;
+		AX_RXCOE_ICMP	|
+		AX_RXCOE_IGMP	|
+		AX_RXCOE_TCPV6 	| 
+		   	AX_RXCOE_UDPV6	|
+		AX_RXCOE_ICMPV6;
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
 		return ret;
@@ -1925,8 +1928,11 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 	reg8 = 	AX_RXCOE_IP 	| 
 			AX_RXCOE_TCP 	| 
 			AX_RXCOE_UDP 	|
-	       	AX_RXCOE_TCPV6 	|
-			AX_RXCOE_UDPV6;
+		AX_RXCOE_ICMP	|
+		AX_RXCOE_IGMP	|
+		AX_RXCOE_TCPV6 	|
+			AX_RXCOE_UDPV6	|
+		AX_RXCOE_ICMPV6;
 #endif
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
@@ -3213,16 +3219,22 @@ static int ax88279a_link_reset(struct ax_device *axdev)
 
 inline void ax88179a_rx_checksum(struct sk_buff *skb, const struct _179a_rx_pkt_header *hdr)
 {
-
 	skb->ip_summed = CHECKSUM_NONE;
 
-	if ((hdr->L4_err) ||
-	    (hdr->L3_err))
+	if (unlikely(hdr->CE || hdr->L4_err || hdr->L3_err))
 		return;
 
-	if ((hdr->L4_pkt_type == AX_RXHDR_L4_TYPE_TCP) ||
-	    (hdr->L4_pkt_type == AX_RXHDR_L4_TYPE_UDP))
+	switch (hdr->L4_pkt_type) {
+	case AX_RXHDR_L4_TYPE_TCP:
+	case AX_RXHDR_L4_TYPE_UDP:
+	case AX_RXHDR_L4_TYPE_ICMP:
+	case AX_RXHDR_L4_TYPE_IGMP:
+	case AX_RXHDR_L4_TYPE_ICMPV6:
 		skb->ip_summed = CHECKSUM_UNNECESSARY;
+		break;
+	default:
+		break;
+	}
 }
 
 #ifdef ENABLE_RX_PREEMPT
@@ -3548,8 +3560,6 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
         ax88179a_rx_checksum(skb, &pkt_hdr);
 		}
 
-		skb->truesize = skb->len + sizeof(struct sk_buff);
-
 		if (pkt_hdr.vlan_ind)
 			__vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q),
 						     pkt_hdr.vlan_tag & VLAN_VID_MASK);
@@ -3711,8 +3721,6 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 		if (netdev->features & NETIF_F_RXCSUM){
         ax88179a_rx_checksum(skb, &pkt_hdr);
 		}
-
-		skb->truesize = skb->len + sizeof(struct sk_buff);
 
 #ifndef ENABLE_COE 
 		if (pkt_hdr.vlan_ind)

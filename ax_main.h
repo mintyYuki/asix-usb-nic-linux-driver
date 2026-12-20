@@ -237,10 +237,10 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_RXCOE_IGMP				0x10
 	#define AX_RXCOE_TCPV6				0x20
 	#define AX_RXCOE_UDPV6				0x40
-	#define AX_RXCOE_ICMV6				0x80
+	#define AX_RXCOE_ICMPV6				0x80
 
 	#define AX_RXCOE_DEF_CSUM			(AX_RXCOE_IP	| AX_RXCOE_TCP  	| \
-										 AX_RXCOE_UDP	| AX_RXCOE_ICMV6 	| \
+										 AX_RXCOE_UDP	| AX_RXCOE_ICMPV6 	| \
 										 AX_RXCOE_TCPV6	| AX_RXCOE_UDPV6)
 
 #define AX_TXCOE_CTL					0x35
@@ -251,7 +251,7 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_TXCOE_IGMP				0x10
 	#define AX_TXCOE_TCPV6				0x20
 	#define AX_TXCOE_UDPV6				0x40
-	#define AX_TXCOE_ICMV6				0x80
+	#define AX_TXCOE_ICMPV6				0x80
 	#define AX_TXCOE_DEF_CSUM			(AX_TXCOE_TCP  	| AX_TXCOE_UDP | \
 					 					 AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6)
 #define AX_PAUSE_WATERLVL_LOW			0x54
@@ -720,14 +720,14 @@ struct _ax_buikin_setting {
 
 #define AX_RXHDR_L4_TYPE_ICMP	2
 #define AX_RXHDR_L4_TYPE_IGMP	3
-#define AX_RXHDR_L4_TYPE_TCMPV6	5
+#define AX_RXHDR_L4_TYPE_ICMPV6	5
 
 #define AX_RXHDR_L3_TYPE_IP	1
 #define AX_RXHDR_L3_TYPE_IPV6	2
 
 #define AX_RXHDR_L4_TYPE_MASK	0x1c
-#define AX_RXHDR_L4_TYPE_UDP	4
-#define AX_RXHDR_L4_TYPE_TCP	16
+#define AX_RXHDR_L4_TYPE_UDP	1
+#define AX_RXHDR_L4_TYPE_TCP	4
 #define AX_RXHDR_L3CSUM_ERR		2
 #define AX_RXHDR_L4CSUM_ERR		1
 #define AX_RXHDR_CRC_ERR		0x20000000

@@ -1733,7 +1733,8 @@ ax88179_set_features(struct net_device *net, netdev_features_t features)
 	if (changed & NETIF_F_RXCSUM) {
 		if (ax_read_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8, 0) >= 0) {
 			reg8 ^= AX_RXCOE_IP | AX_RXCOE_TCP | AX_RXCOE_UDP |
-				AX_RXCOE_TCPV6 | AX_RXCOE_UDPV6;
+				AX_RXCOE_ICMP | AX_RXCOE_IGMP |
+				AX_RXCOE_TCPV6 | AX_RXCOE_UDPV6 | AX_RXCOE_ICMPV6;
 			ax_write_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
 		}
 	}
