@@ -2351,13 +2351,13 @@ static int ax88179a_queue_priority(struct ax_device *axdev)
 
 static int ax88179a_link_reset(struct ax_device *axdev)
 {
+	struct net_device *netdev = axdev->netdev;
 	int ret;
 
 	ret = ax88179a_get_ether_link(axdev);
 	if (ret < 0)
 		return ret;
 
-	struct net_device *netdev = axdev->netdev;
 	ret = ax88179a_link_setting(axdev);
 	if (ret < 0)
 		return ret;
@@ -2371,17 +2371,17 @@ static int ax88179a_link_reset(struct ax_device *axdev)
 	ax88179a_chk_eee(axdev);
 	ax88179a_eee_setting(axdev, axdev->eee_enabled);
 
+	netdev_info(netdev, "Link status: speed=%dMbps duplex=%d\n",
+		    axdev->link_info.eth_speed == ETHER_LINK_1000 ? 1000 :
+		    axdev->link_info.eth_speed == ETHER_LINK_100 ? 100 : 10,
+		    axdev->link_info.full_duplex);
+
 #ifdef ENABLE_PTP_FUNC
 	if (axdev->driver_info->ptp_init)
 		axdev->driver_info->ptp_init(axdev);
 #endif
 
 	return 0;
-	netdev_info(netdev, "Link status: speed=%dMbps duplex=%d\n",
-		    axdev->link_info.eth_speed == ETHER_LINK_1000 ? 1000 :
-		    axdev->link_info.eth_speed == ETHER_LINK_100 ? 100 : 10,
-		    axdev->link_info.full_duplex);
-
 }
 
 static int ax88279_get_ether_link(struct ax_device *axdev)
@@ -3804,13 +3804,12 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 		put_unaligned_le64(raw_tx_hdr, tx_data);
 		tx_data += AX88179A_TX_HEADER_SIZE;
 
-		if (skb_is_nonlinear(skb) && skb_linearize(skb) < 0) {
+		if (skb_copy_bits(skb, 0, tx_data, skb->len) < 0) {
 			tx_data -= AX88179A_TX_HEADER_SIZE;
 			stats->tx_dropped += skb_shinfo(skb)->gso_segs ?: 1;
 			dev_kfree_skb_any(skb);
 			continue;
 		}
-		memcpy(tx_data, skb->data, skb->len);
 
 		tx_data = __tx_buf_align((void *)(tx_data + skb->len),
 					 axdev->tx_align_len);
