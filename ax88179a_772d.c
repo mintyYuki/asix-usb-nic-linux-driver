@@ -340,6 +340,15 @@ static const char ax88179a_gstrings[][ETH_GSTRING_LEN] = {
 	"rx_max_batch_pkts",
 	"tx_single_skb_batches",
 	"tx_multi_skb_batches",
+	"tx_sg_urbs",
+	"tx_sg_frags",
+	"tx_sg_linear_fallbacks",
+	"tx_urb_comp_ns_avg",
+	"rx_zc_frags",
+	"rx_copy_pkts",
+	"rx_page_recycles",
+	"rx_page_allocs",
+	"rx_page_fallbacks",
 #ifdef ENABLE_QUEUE_PRIORITY
 	"ep3_count",
 	"ep5_count",
@@ -402,6 +411,15 @@ void ax88179a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->rx_max_batch_pkts;
 	*temp++ = axdev->tx_single_skb_batches;
 	*temp++ = axdev->tx_multi_skb_batches;
+	*temp++ = axdev->tx_sg_urbs;
+	*temp++ = axdev->tx_sg_frags;
+	*temp++ = axdev->tx_sg_linear_fallbacks;
+	*temp++ = axdev->bulkout_complete ? (axdev->tx_urb_comp_ns_sum / axdev->bulkout_complete) : 0;
+	*temp++ = axdev->rx_zc_frags;
+	*temp++ = axdev->rx_copy_pkts;
+	*temp++ = axdev->rx_page_recycles;
+	*temp++ = axdev->rx_page_allocs;
+	*temp++ = axdev->rx_page_fallbacks;
 #ifdef ENABLE_QUEUE_PRIORITY
 	*temp++ = axdev->ep3_count;
 	*temp++ = axdev->ep5_count;
@@ -1505,10 +1523,10 @@ static int ax88179a_bind(struct ax_device *axdev)
 		NETIF_F_HW_TC |
 		// disabled (NULL instruction jump RIP 0x0 in macvlan_open; requires ndo_dfwd_add_station): NETIF_F_HW_L2FW_DOFFLOAD |
 		NETIF_F_RX_UDP_TUNNEL_PORT |
-		NETIF_F_LOOPBACK |
+		// disabled (not an offload): NETIF_F_LOOPBACK |
 		NETIF_F_HW_VLAN_STAG_TX |
 		NETIF_F_HW_VLAN_STAG_RX |
-		NETIF_F_RXALL;
+		NETIF_F_NOCACHE_COPY;
 
 	/* Verified failing/crashing in empirical tests (kept commented for reference):
 	 * // disabled (breaks PING & TCP connectivity in live test; requires xfrmdev_ops): NETIF_F_HW_ESP |
@@ -1528,7 +1546,7 @@ static int ax88179a_bind(struct ax_device *axdev)
 
 	/* Auto-enable all verified safe offloads at boot without manual ethtool -K */
 	netdev->features |= ax_safe_offloads | ax_vlan_tag_offloads;
-	netdev->hw_features |= ax_safe_offloads | ax_vlan_tag_offloads;
+	netdev->hw_features |= ax_safe_offloads | ax_vlan_tag_offloads | NETIF_F_RXALL;
 	/* Inherited by 802.1Q VLAN upper interfaces */
 	netdev->vlan_features |= ax_safe_offloads;
 	/* Inherited by encapsulated tunnels (GRE, IPIP, VXLAN, Geneve); keep inner csums in SW */
@@ -3544,18 +3562,35 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			pkt_len = raw_len - align_pad;
 		}
 
-#ifdef ENABLE_RX_TASKLET
-		skb = netdev_alloc_skb(netdev, pkt_len);
-#else
-		skb = napi_alloc_skb(rx_napi, pkt_len);
-#endif
-		if (!skb) {
-			stats->rx_dropped++;
-			goto find_next_rx;
-		}
+		{
+			const u8 *pkt_ptr = rx_data + ((axdev->ipalign) ? 2 : 0);
+			bool do_zc = desc->page && !desc->zc_blocked && (pkt_len > 256);
+			u32 alloc_len = do_zc ? 128 : pkt_len;
 
-		skb_put(skb, pkt_len);
-		memcpy(skb->data, rx_data + ((axdev->ipalign) ? 2 : 0), pkt_len);
+#ifdef ENABLE_RX_TASKLET
+			skb = netdev_alloc_skb(netdev, alloc_len);
+#else
+			skb = napi_alloc_skb(rx_napi, alloc_len);
+#endif
+			if (!skb) {
+				stats->rx_dropped++;
+				goto find_next_rx;
+			}
+
+			skb_put(skb, alloc_len);
+			memcpy(skb->data, pkt_ptr, alloc_len);
+
+			if (do_zc) {
+				u32 page_off = (u32)((pkt_ptr + 128) - (u8 *)page_address(desc->page));
+				u32 frag_len = pkt_len - 128;
+
+				get_page(desc->page);
+				skb_add_rx_frag(skb, 0, desc->page, page_off, frag_len, frag_len);
+				axdev->rx_zc_frags++;
+			} else {
+				axdev->rx_copy_pkts++;
+			}
+		}
 		if (netdev->features & NETIF_F_RXCSUM){
 		ax88179a_rx_checksum(skb, &pkt_hdr);
 		}
@@ -3768,6 +3803,12 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 	struct net_device_stats *stats = &axdev->netdev->stats;
 	u8 *tx_data = desc->head;
 	int remain = axdev->tx_casecade_size;
+	bool can_sg = axdev->udev->bus && (axdev->udev->bus->sg_tablesize > 0);
+	int max_sgs = can_sg ? min_t(unsigned int, ARRAY_SIZE(desc->sg), axdev->udev->bus->sg_tablesize) : 0;
+	int sg_idx = 0;
+	u32 total_wire_len = 0;
+	u8 *lin_contig_start = NULL;
+	u32 lin_contig_len = 0;
 
 	__skb_queue_head_init(&skb_head);
 	spin_lock(&tx_queue->lock);
@@ -3776,19 +3817,54 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 
 	desc->skb_num = 0;
 	desc->skb_len = 0;
+	sg_init_table(desc->sg, ARRAY_SIZE(desc->sg));
 
 	while (remain >= (ETH_ZLEN + AX88179A_TX_HEADER_SIZE)) {
 		struct sk_buff *skb = __skb_dequeue(&skb_head);
 		struct _179a_tx_pkt_header tx_hdr = { 0 };
 		u64 raw_tx_hdr;
 		u16 tci = 0;
+		bool want_sg = false;
+		bool m2_head_frag = false;
+		int nr_frags = 0;
+		u32 padded_pkt_len;
+		u32 pad_len;
 
 		if (!skb)
 			break;
 
-		if ((skb->len + AX88179A_TX_HEADER_SIZE) > remain) {
+		padded_pkt_len = round_up(AX88179A_TX_HEADER_SIZE + skb->len, axdev->tx_align_len);
+		pad_len = padded_pkt_len - (AX88179A_TX_HEADER_SIZE + skb->len);
+
+		if (padded_pkt_len > remain) {
 			__skb_queue_head(&skb_head, skb);
 			break;
+		}
+
+		if (can_sg) {
+			bool has_flist = skb_has_frag_list(skb);
+			nr_frags = skb_shinfo(skb)->nr_frags;
+			m2_head_frag = skb->head_frag && !skb_cloned(skb);
+			if (m2_head_frag || nr_frags > 0 || has_flist) {
+				int needed_sgs = (m2_head_frag ? 2 : 1) + nr_frags + (pad_len ? 1 : 0) + (lin_contig_len ? 1 : 0);
+				bool flist_ok = true;
+				if (has_flist) {
+					struct sk_buff *fskb;
+					skb_walk_frags(skb, fskb) {
+						if (skb_has_frag_list(fskb)) {
+							flist_ok = false;
+							break;
+						}
+						needed_sgs += (skb_headlen(fskb) ? 1 : 0) +
+							      skb_shinfo(fskb)->nr_frags;
+					}
+				}
+				if (flist_ok && (sg_idx + needed_sgs + 1) <= max_sgs) {
+					want_sg = true;
+				} else {
+					axdev->tx_sg_linear_fallbacks++;
+				}
+			}
 		}
 
 		tx_hdr.length = (skb->len & 0x1FFFFF);
@@ -3801,24 +3877,103 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 		}
 
 		memcpy(&raw_tx_hdr, &tx_hdr, sizeof(raw_tx_hdr));
-		put_unaligned_le64(raw_tx_hdr, tx_data);
-		tx_data += AX88179A_TX_HEADER_SIZE;
 
-		if (skb_copy_bits(skb, 0, tx_data, skb->len) < 0) {
-			tx_data -= AX88179A_TX_HEADER_SIZE;
-			stats->tx_dropped += skb_shinfo(skb)->gso_segs ?: 1;
+		if (want_sg) {
+			int f;
+			u8 *hdr_ptr = tx_data;
+			u32 headlen = skb_headlen(skb);
+
+			put_unaligned_le64(raw_tx_hdr, hdr_ptr);
+			tx_data += AX88179A_TX_HEADER_SIZE;
+
+			if (m2_head_frag) {
+				if (lin_contig_len) {
+					sg_set_buf(&desc->sg[sg_idx++], lin_contig_start, lin_contig_len);
+					lin_contig_start = NULL;
+					lin_contig_len = 0;
+				}
+				sg_set_buf(&desc->sg[sg_idx++], hdr_ptr, AX88179A_TX_HEADER_SIZE);
+				if (headlen)
+					sg_set_buf(&desc->sg[sg_idx++], skb->data, headlen);
+			} else {
+				memcpy(tx_data, skb->data, headlen);
+				tx_data += headlen;
+				if (!lin_contig_start)
+					lin_contig_start = hdr_ptr;
+				lin_contig_len += AX88179A_TX_HEADER_SIZE + headlen;
+				sg_set_buf(&desc->sg[sg_idx++], lin_contig_start, lin_contig_len);
+				lin_contig_start = NULL;
+				lin_contig_len = 0;
+			}
+
+			for (f = 0; f < nr_frags; f++) {
+				skb_frag_t *frag = &skb_shinfo(skb)->frags[f];
+				sg_set_page(&desc->sg[sg_idx++], skb_frag_page(frag),
+					    skb_frag_size(frag), skb_frag_off(frag));
+			}
+
+			if (skb_has_frag_list(skb)) {
+				struct sk_buff *fskb;
+				skb_walk_frags(skb, fskb) {
+					int ff;
+					if (skb_headlen(fskb))
+						sg_set_buf(&desc->sg[sg_idx++], fskb->data,
+							   skb_headlen(fskb));
+					for (ff = 0; ff < skb_shinfo(fskb)->nr_frags; ff++) {
+						skb_frag_t *ffrag = &skb_shinfo(fskb)->frags[ff];
+						sg_set_page(&desc->sg[sg_idx++], skb_frag_page(ffrag),
+							    skb_frag_size(ffrag), skb_frag_off(ffrag));
+					}
+				}
+			}
+
+			if (pad_len) {
+				memset(tx_data, 0, pad_len);
+				lin_contig_start = tx_data;
+				lin_contig_len = pad_len;
+				tx_data += pad_len;
+			}
+
+			desc->skb_len += skb->len;
+			desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
+			total_wire_len += padded_pkt_len;
+			__skb_queue_tail(&desc->tx_done_q, skb);
+		} else {
+			u8 *pkt_start = tx_data;
+
+			put_unaligned_le64(raw_tx_hdr, tx_data);
+			tx_data += AX88179A_TX_HEADER_SIZE;
+
+			if (skb_copy_bits(skb, 0, tx_data, skb->len) < 0) {
+				tx_data -= AX88179A_TX_HEADER_SIZE;
+				stats->tx_dropped += skb_shinfo(skb)->gso_segs ?: 1;
+				dev_kfree_skb_any(skb);
+				continue;
+			}
+
+			tx_data += skb->len;
+			if (pad_len) {
+				memset(tx_data, 0, pad_len);
+				tx_data += pad_len;
+			}
+
+			if (!lin_contig_start)
+				lin_contig_start = pkt_start;
+			lin_contig_len += padded_pkt_len;
+
+			desc->skb_len += skb->len;
+			desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
+			total_wire_len += padded_pkt_len;
 			dev_kfree_skb_any(skb);
-			continue;
 		}
 
-		tx_data = __tx_buf_align((void *)(tx_data + skb->len),
-					 axdev->tx_align_len);
-		desc->skb_len += skb->len;
-		desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
-		dev_kfree_skb_any(skb);
+		remain = axdev->tx_casecade_size - total_wire_len;
+	}
 
-		remain = axdev->tx_casecade_size -
-			 (int)((void *)tx_data - desc->head);
+	if (sg_idx > 0 && lin_contig_len > 0) {
+		sg_set_buf(&desc->sg[sg_idx++], lin_contig_start, lin_contig_len);
+		lin_contig_start = NULL;
+		lin_contig_len = 0;
 	}
 
 	if (desc->skb_num == 1)
@@ -3835,13 +3990,30 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 	if (desc->skb_len == 0)
 		return -1;
 
-	usb_fill_bulk_urb(desc->urb, axdev->udev,
-			  usb_sndbulkpipe(axdev->udev, endpoint),
-			  desc->head, (int)(tx_data - (u8 *)desc->head),
-			  (usb_complete_t)ax_write_bulk_callback, desc);
-	if (desc->is_coherent) {
-		desc->urb->transfer_dma = desc->dma;
-		desc->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
+	desc->submit_ns = ktime_get_ns();
+
+	if (sg_idx > 0) {
+		sg_mark_end(&desc->sg[sg_idx - 1]);
+		usb_fill_bulk_urb(desc->urb, axdev->udev,
+				  usb_sndbulkpipe(axdev->udev, endpoint),
+				  NULL, total_wire_len,
+				  (usb_complete_t)ax_write_bulk_callback, desc);
+		desc->urb->sg = desc->sg;
+		desc->urb->num_sgs = sg_idx;
+		desc->urb->transfer_flags &= ~URB_NO_TRANSFER_DMA_MAP;
+		axdev->tx_sg_urbs++;
+		axdev->tx_sg_frags += sg_idx;
+	} else {
+		usb_fill_bulk_urb(desc->urb, axdev->udev,
+				  usb_sndbulkpipe(axdev->udev, endpoint),
+				  desc->head, total_wire_len,
+				  (usb_complete_t)ax_write_bulk_callback, desc);
+		desc->urb->sg = NULL;
+		desc->urb->num_sgs = 0;
+		if (desc->is_coherent) {
+			desc->urb->transfer_dma = desc->dma;
+			desc->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
+		}
 	}
 
 	return 0;
@@ -3873,12 +4045,21 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		return ret;
 
 	ret = usb_autopm_get_interface_async(axdev->intf);
-	if (ret < 0)
+	if (ret < 0) {
+		desc->submit_ns = 0;
+		desc->urb->sg = NULL;
+		desc->urb->num_sgs = 0;
+		__skb_queue_purge(&desc->tx_done_q);
 		return ret;
+	}
 
 	atomic_inc(&axdev->tx_inflight[desc->q_index]);
 	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
 	if (ret < 0) {
+		desc->submit_ns = 0;
+		desc->urb->sg = NULL;
+		desc->urb->num_sgs = 0;
+		__skb_queue_purge(&desc->tx_done_q);
 		atomic_dec(&axdev->tx_inflight[desc->q_index]);
 		usb_autopm_put_interface_async(axdev->intf);
 		return ret;
@@ -3922,12 +4103,21 @@ static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		return ret;
 
 	ret = usb_autopm_get_interface_async(axdev->intf);
-	if (ret < 0)
+	if (ret < 0) {
+		desc->submit_ns = 0;
+		desc->urb->sg = NULL;
+		desc->urb->num_sgs = 0;
+		__skb_queue_purge(&desc->tx_done_q);
 		return ret;
+	}
 
 	atomic_inc(&axdev->tx_inflight[desc->q_index]);
 	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
 	if (ret < 0) {
+		desc->submit_ns = 0;
+		desc->urb->sg = NULL;
+		desc->urb->num_sgs = 0;
+		__skb_queue_purge(&desc->tx_done_q);
 		atomic_dec(&axdev->tx_inflight[desc->q_index]);
 		usb_autopm_put_interface_async(axdev->intf);
 	}
