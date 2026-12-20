@@ -1371,7 +1371,6 @@ static int ax88179a_autodetach(struct ax_device *axdev, int no_pm)
 {
 	usb_write_function fnw;
 	u16 value;
-	int ret;
 
 	if (!no_pm)
 		fnw = ax_write_cmd;
@@ -1380,38 +1379,19 @@ static int ax88179a_autodetach(struct ax_device *axdev, int no_pm)
 
 	value = ((axdev->autodetach) ? 1 : 0) | (u16)AX88179A_AUTODETACH_DELAY;
 
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK disp=%s(no_pm=%d) reg=0x%02x val=0x%04x [en=%u dly=0x%04x]\n",
-	       __func__, axdev, no_pm ? "nopm" : "pm", no_pm,
-	       AX88179A_AUTODETACH, value, axdev->autodetach ? 1 : 0,
-	       (u16)AX88179A_AUTODETACH_DELAY);
-
-	ret = fnw(axdev, AX88179A_AUTODETACH, value, 0, 0, NULL);
-
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK ctrl_xfer_rc=%d (0x%08x)\n",
-	       __func__, axdev, ret, (u32)ret);
-
-	return ret;
+	return fnw(axdev, AX88179A_AUTODETACH, value, 0, 0, NULL);
 }
 
 static bool ax88179a_check_phy_power(struct ax_device *axdev)
 {
 	u8 reg8 = 0;
 	int ret = 0;
-	bool pwr_state;
 
 	ret = ax_read_cmd_nopm(axdev, AX88179A_PHY_POWER, 0, 0, 1, &reg8, 1);
-	if (ret < 0) {
-		printk(KERN_ERR "[ax88179a:%s] ctx=%pK disp=nopm reg=0x%02x read_fault rc=%d (0x%08x)\n",
-		       __func__, axdev, AX88179A_PHY_POWER, ret, (u32)ret);
+	if (ret < 0)
 		return false;
-	}
 
-	pwr_state = !!(reg8 & AX_PHY_POWER);
-
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK disp=nopm reg=0x%02x raw=0x%02x mask=0x%02x rc=%d -> phy_rail=%u\n",
-	       __func__, axdev, AX88179A_PHY_POWER, reg8, AX_PHY_POWER, ret, pwr_state);
-
-	return pwr_state;
+	return !!(reg8 & AX_PHY_POWER);
 }
 
 static int ax88179a_set_phy_power(struct ax_device *axdev, bool on, int no_pm)
@@ -1427,31 +1407,16 @@ static int ax88179a_set_phy_power(struct ax_device *axdev, bool on, int no_pm)
 
 	reg8 = (on) ? AX_PHY_POWER : 0;
 
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK req_rail=%u disp=%s(no_pm=%d) reg=0x%02x payload=0x%02x\n",
-	       __func__, axdev, on, no_pm ? "nopm" : "pm", no_pm,
-	       AX88179A_PHY_POWER, reg8);
-
 	ret = fnw(axdev, AX88179A_PHY_POWER, 0, 0, 1, &reg8);
-	if (ret < 0) {
-		printk(KERN_ERR "[ax88179a:%s] ctx=%pK reg=0x%02x write_fault rc=%d (0x%08x)\n",
-		       __func__, axdev, AX88179A_PHY_POWER, ret, (u32)ret);
+	if (ret < 0)
 		return ret;
-	}
-
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK reg=0x%02x ack_rc=%d -> rail_settle_barrier=250ms\n",
-	       __func__, axdev, AX88179A_PHY_POWER, ret);
 
 	msleep(250);
 
 #ifdef ENABLE_INT_AGGRESSIVE
 	if (on) {
 		u16 reg16 = 0;
-		int agg_ret;
-
-		agg_ret = fnw(axdev, 0x32, 0x3, 0, 0, &reg16);
-
-		printk(KERN_INFO "[ax88179a:%s] ctx=%pK feat=INT_AGGRESSIVE reg=0x32 wval=0x0003 widx=0x0000 buf16=0x%04x rc=%d\n",
-		       __func__, axdev, reg16, agg_ret);
+		fnw(axdev, 0x32, 0x3, 0, 0, &reg16);
 	}
 #endif
 	return 0;
@@ -1651,49 +1616,24 @@ static void ax88179a_unbind(struct ax_device *axdev)
 {
 	cancel_delayed_work_sync(&axdev->adaptive_rx_work);
 #ifdef ENABLE_PTP_FUNC
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=teardown_enter feat=PTP_FUNC -> invoke ax_ptp_unregister()\n",
-	       __func__, axdev);
 	ax_ptp_unregister(axdev);
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=teardown_exit feat=PTP_FUNC status=unregistered\n",
-	       __func__, axdev);
-#else
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=teardown_noop feat=PTP_FUNC(disabled)\n",
-	       __func__, axdev);
 #endif
 }
 
 static int ax88179a_stop(struct ax_device *axdev)
 {
 	u16 reg16;
-	int ret;
 
 	cancel_delayed_work_sync(&axdev->adaptive_rx_work);
 
 	reg16 = AX_RX_CTL_STOP;
-
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=mac_halt disp=pm cmd=0x%02x(AX_ACCESS_MAC) reg=0x%04x(AX_MEDIUM_STATUS_MODE) len=2 payload16=0x%04x\n",
-	       __func__, axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, reg16);
-
-	ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2, &reg16);
-
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=mac_halt_ack reg=0x%04x ctrl_xfer_rc=%d (0x%08x)\n",
-	       __func__, axdev, AX_MEDIUM_STATUS_MODE, ret, (u32)ret);
+	ax_write_cmd(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2, &reg16);
 
 #ifdef ENABLE_PTP_FUNC
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=ptp_ts_drain feat=PTP_FUNC -> invoke ax88279_stop_get_ts()\n",
-	       __func__, axdev);
 	ax88279_stop_get_ts(axdev);
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=ptp_ts_drain_ack status=halted\n",
-	       __func__, axdev);
 #endif
 
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=phy_rail_down target_state=0 no_pm=0\n",
-	       __func__, axdev);
-
-	ret = ax88179a_set_phy_power(axdev, false, 0);
-
-	printk(KERN_INFO "[ax88179a:%s] ctx=%pK stage=stop_complete phy_down_rc=%d (0x%08x)\n",
-	       __func__, axdev, ret, (u32)ret);
+	ax88179a_set_phy_power(axdev, false, 0);
 
 	return 0;
 }
@@ -2411,6 +2351,7 @@ static int ax88179a_link_reset(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
+	struct net_device *netdev = axdev->netdev;
 	ret = ax88179a_link_setting(axdev);
 	if (ret < 0)
 		return ret;
@@ -2430,6 +2371,11 @@ static int ax88179a_link_reset(struct ax_device *axdev)
 #endif
 
 	return 0;
+	netdev_info(netdev, "Link status: speed=%dMbps duplex=%d\n",
+		    axdev->link_info.eth_speed == ETHER_LINK_1000 ? 1000 :
+		    axdev->link_info.eth_speed == ETHER_LINK_100 ? 100 : 10,
+		    axdev->link_info.full_duplex);
+
 }
 
 static int ax88279_get_ether_link(struct ax_device *axdev)
