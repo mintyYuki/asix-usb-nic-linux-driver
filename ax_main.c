@@ -823,6 +823,12 @@ void ax_write_bulk_callback(struct urb *urb)
 		stats->tx_bytes += desc->skb_len;
 	}
 
+	if (desc->submit_ns)
+		axdev->tx_urb_comp_ns_sum += ktime_get_ns() - desc->submit_ns;
+	desc->submit_ns = 0;
+	desc->urb->sg = NULL;
+	desc->urb->num_sgs = 0;
+	__skb_queue_purge(&desc->tx_done_q);
 	atomic_dec(&axdev->tx_inflight[desc->q_index]);
 
 	spin_lock(&axdev->tx_lock);
@@ -1058,10 +1064,10 @@ static void ax_free_buffer(struct ax_device *axdev)
 		usb_free_urb(axdev->rx_list[i].urb);
 		axdev->rx_list[i].urb = NULL;
 
-		ax_free_dma_buf(axdev->udev, axdev->rx_buf,
-				axdev->rx_list[i].buffer,
-				axdev->rx_list[i].dma,
-				axdev->rx_list[i].is_coherent);
+		if (axdev->rx_list[i].page) {
+			__free_pages(axdev->rx_list[i].page, axdev->rx_order);
+			axdev->rx_list[i].page = NULL;
+		}
 		axdev->rx_list[i].buffer = NULL;
 		axdev->rx_list[i].head = NULL;
 		axdev->rx_list[i].is_coherent = false;
@@ -1069,6 +1075,7 @@ static void ax_free_buffer(struct ax_device *axdev)
 
 	for (i = 0; i < axdev->driver_info->tx_num; i++) {
 		for (j = 0; j < axdev->tx_max; j++) {
+			__skb_queue_purge(&axdev->tx_list[i][j].tx_done_q);
 			usb_free_urb(axdev->tx_list[i][j].urb);
 			axdev->tx_list[i][j].urb = NULL;
 
@@ -1117,26 +1124,29 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 	skb_queue_head_init(&axdev->rx_queue);
 
 	for (i = 0; i < axdev->rx_max; i++) {
-		dma_addr_t rx_dma = 0;
-		bool rx_coh = false;
+		struct page *rx_page;
 
-		buf = ax_alloc_dma_buf(axdev->udev, axdev->rx_buf, node, &rx_dma, &rx_coh);
-		if (!buf)
+		axdev->rx_order = get_order(axdev->rx_buf);
+		rx_page = alloc_pages_node(node, GFP_KERNEL | __GFP_COMP, axdev->rx_order);
+		if (!rx_page)
 			goto err1;
+		buf = page_address(rx_page);
 
 		urb = usb_alloc_urb(0, GFP_KERNEL);
 		if (!urb) {
-			ax_free_dma_buf(axdev->udev, axdev->rx_buf, buf, rx_dma, rx_coh);
+			__free_pages(rx_page, axdev->rx_order);
 			goto err1;
 		}
 
 		INIT_LIST_HEAD(&axdev->rx_list[i].list);
 		axdev->rx_list[i].context = axdev;
+		axdev->rx_list[i].page = rx_page;
+		axdev->rx_list[i].zc_blocked = false;
 		axdev->rx_list[i].urb = urb;
 		axdev->rx_list[i].buffer = buf;
 		axdev->rx_list[i].head = __rx_buf_align(buf);
-		axdev->rx_list[i].dma = rx_dma + ((u8 *)axdev->rx_list[i].head - buf);
-		axdev->rx_list[i].is_coherent = rx_coh;
+		axdev->rx_list[i].dma = 0;
+		axdev->rx_list[i].is_coherent = false;
 	}
 
 	for (i = 0; i < axdev->driver_info->tx_num; i++) {
@@ -1144,7 +1154,9 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 			dma_addr_t tx_dma = 0;
 			bool tx_coh = false;
 
-			buf = ax_alloc_dma_buf(axdev->udev, axdev->tx_buf, node, &tx_dma, &tx_coh);
+			buf = kmalloc_node(axdev->tx_buf, GFP_KERNEL, node);
+			tx_dma = 0;
+			tx_coh = false;
 			if (!buf)
 				goto err1;
 
@@ -1163,6 +1175,7 @@ static int ax_alloc_buffer(struct ax_device *axdev)
 			axdev->tx_list[i][j].is_coherent = tx_coh;
 			axdev->tx_list[i][j].flags = 0;
 			axdev->tx_list[i][j].q_index = i;
+			__skb_queue_head_init(&axdev->tx_list[i][j].tx_done_q);
 			list_add_tail(&axdev->tx_list[i][j].list, &axdev->tx_free[i]);
 		}
 	}
@@ -1377,6 +1390,27 @@ static int ax_submit_rx(struct ax_device *dev,
 	    !test_bit(AX_ENABLE, &dev->flags) ||
 	    !netif_carrier_ok(dev->netdev))
 		return 0;
+
+	if (desc->page) {
+		if (page_count(desc->page) > 1) {
+			struct page *new_page = alloc_pages(GFP_ATOMIC | __GFP_COMP | __GFP_NOWARN,
+						    dev->rx_order);
+			if (new_page) {
+				put_page(desc->page);
+				desc->page = new_page;
+				desc->buffer = page_address(new_page);
+				desc->head = __rx_buf_align(desc->buffer);
+				desc->zc_blocked = false;
+				dev->rx_page_allocs++;
+			} else {
+				desc->zc_blocked = true;
+				dev->rx_page_fallbacks++;
+			}
+		} else {
+			desc->zc_blocked = false;
+			dev->rx_page_recycles++;
+		}
+	}
 
 	usb_fill_bulk_urb(desc->urb, dev->udev, usb_rcvbulkpipe(dev->udev, 2),
 			  desc->head, dev->driver_info->buf_rx_size,
