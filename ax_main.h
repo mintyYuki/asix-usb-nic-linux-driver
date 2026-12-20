@@ -33,6 +33,7 @@
 #include <linux/efi.h>
 #include <linux/crc32.h>
 #include <linux/time.h>
+#include <linux/scatterlist.h>
 #include <linux/hrtimer.h>
 #include <linux/random.h>
 #include "ax_config.h"
@@ -417,6 +418,8 @@ struct rx_desc {
 	struct list_head 	list;
 	struct urb 			*urb;
 	struct ax_device 	*context;
+	struct page			*page;
+	bool				zc_blocked;
 	void 				*buffer;
 	void				*head;
 	dma_addr_t			dma;
@@ -455,6 +458,9 @@ struct tx_desc {
 	u32 				skb_len;
 	unsigned long 		flags;
 	int 				q_index;
+	struct scatterlist		sg[128];
+	struct sk_buff_head		tx_done_q;
+	u64				submit_ns;
 struct timer_list		timeout_timer;
 };
 
@@ -613,6 +619,16 @@ struct ax_device {
 	u32				rx_max_batch_pkts;
 	u64				tx_single_skb_batches;
 	u64				tx_multi_skb_batches;
+	u64				tx_sg_urbs;
+	u64				tx_sg_frags;
+	u64				tx_sg_linear_fallbacks;
+	u64				tx_urb_comp_ns_sum;
+	unsigned int			rx_order;
+	u64				rx_zc_frags;
+	u64				rx_copy_pkts;
+	u64				rx_page_recycles;
+	u64				rx_page_allocs;
+	u64				rx_page_fallbacks;
 	bool 						tx_header_cksum;
 	unsigned char 				chip_version;
 	unsigned char 				sub_version;
