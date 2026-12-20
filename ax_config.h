@@ -25,7 +25,7 @@
 #define ENABLE_COE                  1
 #define ENABLE_LSO                  1
 
-#define ENABLE_PTP_FUNC             0
+#define ENABLE_PTP_FUNC             1
 #define ENABLE_PTP_DEBUG            0
 
 #define ENABLE_PTP_125M_CLK         0

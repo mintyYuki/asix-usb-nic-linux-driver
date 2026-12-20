@@ -249,7 +249,6 @@ static struct ptp_clock_info ax88179a_772d_ptp_clock = {
 	.max_adj	= 100000000,
 	.n_ext_ts	= 0,
 	.pps		= 0,
-	.adjfine	= NULL,
 	.adjfine	= ax88179a_ptp_adjfine,
 	.adjtime	= ax88179a_ptp_adjtime,
 	.gettime64	= ax88179a_ptp_gettime64,
@@ -382,7 +381,6 @@ static struct ptp_clock_info ax88279_ptp_clock = {
 	.max_adj	= 100000000,
 	.n_ext_ts	= 0,
 	.pps		= 0,
-	.adjfine	= NULL,
 	.adjfine	= ax88279_ptp_adjfine,
 	.adjtime	= ax88279_ptp_adjtime,
 	.gettime64	= ax88279_ptp_gettime64,
@@ -515,7 +513,6 @@ static struct ptp_clock_info ax88279a_ptp_clock = {
 	.max_adj	= 100000000,
 	.n_ext_ts	= 0,
 	.pps		= 0,
-	.adjfine	= NULL,
 	.adjfine	= ax88279a_ptp_adjfine,
 	.adjtime	= ax88279a_ptp_adjtime,
 	.gettime64	= ax88279a_ptp_gettime64,
@@ -1218,17 +1215,14 @@ static void ax_tx_check_timestamp(struct ax_device *axdev, struct sk_buff *skb)
 		struct _ptp_header ptp;
 		unsigned int ptp_msg_offset;
 
-		u16 tmp, tx_ethertype, vlan_id = 0;
+		__be16 tmp;
+		u16 tx_ethertype;
 		u8 vlan_size = 0;
 
 		skb_copy_from_linear_data_offset(skb, AX_ETHTYPE_OFFSET,
 						 &tmp, 2);
 		tx_ethertype = ntohs(tmp);
 		if (tx_ethertype == ETH_P_8021Q) {
-			skb_copy_from_linear_data_offset(skb,
-							 AX_ETHTYPE_OFFSET + 2,
-							 &tmp, 2);
-			vlan_id = ntohs(tmp) & 0xFFF;
 			vlan_size = 4;
 			skb_copy_from_linear_data_offset(skb,
 							 AX_ETHTYPE_OFFSET + 4,

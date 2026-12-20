@@ -248,7 +248,7 @@ struct _ptp_header {
 	u64	correction_field;
 	u32	reserved2;
 	u8	source_port_id[10];
-	u16	sequence_id;
+	__be16	sequence_id;
 	u8	ctrl_field;
 	u8	log_msg_interval;
 } __packed;
