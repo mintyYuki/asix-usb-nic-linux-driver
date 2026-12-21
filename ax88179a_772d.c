@@ -349,10 +349,6 @@ static const char ax88179a_gstrings[][ETH_GSTRING_LEN] = {
 	"rx_page_recycles",
 	"rx_page_allocs",
 	"rx_page_fallbacks",
-#ifdef ENABLE_QUEUE_PRIORITY
-	"ep3_count",
-	"ep5_count",
-#endif
 };
 
 int ax88179a_get_sset_count(struct net_device *netdev, int sset)
@@ -420,10 +416,6 @@ void ax88179a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->rx_page_recycles;
 	*temp++ = axdev->rx_page_allocs;
 	*temp++ = axdev->rx_page_fallbacks;
-#ifdef ENABLE_QUEUE_PRIORITY
-	*temp++ = axdev->ep3_count;
-	*temp++ = axdev->ep5_count;
-#endif
 }
 
 static const char ax88279a_gstrings[][ETH_GSTRING_LEN] = {
@@ -457,11 +449,9 @@ static const char ax88279a_gstrings[][ETH_GSTRING_LEN] = {
 	"rx_max_batch_pkts",
 	"ep3_count",
 	"ep5_count",
-#ifndef ENABLE_QUEUE_PRIORITY
 	"ep7_count",
 	"ep9_count",
 	"ep_total_count",
-#endif
 };
 
 int ax88279a_get_sset_count(struct net_device *netdev, int sset)
@@ -520,11 +510,9 @@ void ax88279a_get_ethtool_stats(struct net_device *netdev,
 	*temp++ = axdev->rx_max_batch_pkts;
 	*temp++ = axdev->ep3_count;
 	*temp++ = axdev->ep5_count;
-#ifndef ENABLE_QUEUE_PRIORITY
 	*temp++ = axdev->ep7_count;
 	*temp++ = axdev->ep9_count;
 	*temp++ = axdev->ep_total_count;
-#endif
 }
 
 #ifdef ENABLE_PTP_FUNC
@@ -668,7 +656,6 @@ int ax88179a_get_fw_version(struct ax_device *axdev)
 
 void ax88279_get_ephy_fw_version(struct ax_device *axdev)
 {
-
 	if (axdev->chip_version >= AX_VERSION_AX88279 &&
 		ax_read_cmd(axdev, AX_PBUS_A32, 0x3B3C, 0, 4,
 				&axdev->ephy_fw_version, 0) >= 0)
@@ -1056,7 +1043,6 @@ void ax88279_ieee_test_2500_m4(struct ax_device *axdev,
 
 void ax88279_ieee_test_2500(struct ax_device *axdev,
 	struct _ax_ioctl_command *info) {
-
 	switch (info->ieee.type) {
 	case IEEE_2500M1:
 		_PBUS_WRITE(0x30008, 0x01000007);
@@ -1440,7 +1426,6 @@ static int ax88179a_set_phy_power(struct ax_device *axdev, bool on, int no_pm)
 	return 0;
 }
 
-
 static int ax88179a_bind(struct ax_device *axdev)
 {
 	struct net_device *netdev = axdev->netdev;
@@ -1457,10 +1442,6 @@ static int ax88179a_bind(struct ax_device *axdev)
 		PRINT_VERSION_279(axdev, AX_DRIVER_STRING_279);
 	else
 		PRINT_VERSION_179(axdev, AX_DRIVER_STRING_179A_772D);
-
-#ifdef ENABLE_QUEUE_PRIORITY
-	wvalue |= AX_USB_EP5_EN;
-#endif
 
 #ifdef ENABLE_PTP_FUNC
 	wvalue |= AX_USB_EP4_EN;
@@ -1572,7 +1553,6 @@ static int ax88179a_bind(struct ax_device *axdev)
 		axdev->rx_buf = axdev->driver_info->buf_rx_size;
 		axdev->tx_buf = AX88179_BUF_TX_SIZE;
 	}
-#ifdef ENABLE_LSO
 	if (axdev->chip_version == AX_VERSION_AX88279A) {
 		axdev->tx_casecade_size = axdev->tx_buf - (1 * KB_SIZE);
 		axdev->gso_max_size = min_t(u32, TX_CASECADES_SIZE, axdev->tx_casecade_size) - AX88179A_TX_HEADER_SIZE;
@@ -1582,12 +1562,6 @@ static int ax88179a_bind(struct ax_device *axdev)
 								  (TX_CASECADES_SIZE);
 		axdev->gso_max_size = axdev->tx_casecade_size - AX88179A_TX_HEADER_SIZE;
 	}
-#else
-	axdev->tx_casecade_size = (TX_CASECADES_SIZE >= axdev->tx_buf) ?
-	                          (axdev->tx_buf - (1 * KB_SIZE)) 	   :
-							  (TX_CASECADES_SIZE);
-	axdev->gso_max_size = axdev->tx_casecade_size - AX88179A_TX_HEADER_SIZE;
-#endif
 
 	axdev->mii.supports_gmii = true;
 	axdev->mii.dev = netdev;
@@ -1655,7 +1629,6 @@ static int ax88179a_stop(struct ax_device *axdev)
 
 	return 0;
 }
-
 
 void ax88179a_set_multicast(struct net_device *netdev)
 {
@@ -1813,24 +1786,20 @@ static int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	if (ret < 0)
 		return ret;
 
-
 	ret = fnw(axdev, AX_ACCESS_MAC, AX88179A_MAC_BM_TX_DMA_CTL,
 			    1, 1, &reg8);
 	if (ret < 0)
 		return ret;
-
 
 	ret = fnw(axdev, AX_ACCESS_MAC, AX88179A_MAC_ARC_CTRL,
 			    1, 1, &reg8);
 	if (ret < 0)
 		return ret;
 
-
 	ret = fnw(axdev, AX_ACCESS_MAC, AX88179A_MAC_SWP_CTRL,
 			    1, 1, &reg8);
 	if (ret < 0)
 		return ret;
-
 
 	reg8 = AX_TXHDR_CKSUM_EN;
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_TX_HDR_CKSUM,
@@ -1940,18 +1909,7 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 	if (ret < 0)
 		return ret;
 
-#ifdef ENABLE_COE
 	reg8 = AX_RXCOE_DEF_CSUM;
-#else
-	reg8 = 	AX_RXCOE_IP 	|
-			AX_RXCOE_TCP 	|
-			AX_RXCOE_UDP 	|
-		AX_RXCOE_ICMP	|
-		AX_RXCOE_IGMP	|
-		AX_RXCOE_TCPV6 	|
-			AX_RXCOE_UDPV6	|
-		AX_RXCOE_ICMPV6;
-#endif
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
 		return ret;
@@ -2004,24 +1962,20 @@ static int ax88279a_hw_init(struct ax_device *axdev, int no_pm)
 	if (ret < 0)
 		return ret;
 
-
 	ret = fnw(axdev, AX_ACCESS_MAC, AX88179A_MAC_BM_TX_DMA_CTL,
 			    1, 1, &reg8);
 	if (ret < 0)
 		return ret;
-
 
 	ret = fnw(axdev, AX_ACCESS_MAC, AX88179A_MAC_ARC_CTRL,
 			    1, 1, &reg8);
 	if (ret < 0)
 		return ret;
 
-
 	ret = fnw(axdev, AX_ACCESS_MAC, AX88179A_MAC_SWP_CTRL,
 			    1, 1, &reg8);
 	if (ret < 0)
 		return ret;
-
 
 	reg8 = AX_TXHDR_CKSUM_EN;
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_TX_HDR_CKSUM,
@@ -2310,63 +2264,6 @@ static int ax88179a_link_setting(struct ax_device *axdev)
 	return 0;
 }
 
-#ifdef ENABLE_QUEUE_PRIORITY
-static int ax88179a_queue_priority(struct ax_device *axdev)
-{
-	u8 reg8;
-	int ret;
-
-	reg8 = AX_RX_CTL_STOP;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = 0;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-				AX88179A_MAC_PATH, 1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	axdev->rxctl |= AX_RX_CTL_START | AX_RX_CTL_AB;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL,
-				2, 2, &axdev->rxctl);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX88179A_HIGH_QUEUE_POINT;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-				AX88179A_MAC_QUEUE_POINT, 1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX_TX_QUEUE_CFG | AX_TX_QUEUE_SET;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_BFM_DATA,
-				1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX_TX_Q1_AHB_FC_EN | AX_TX_QUEUE_CFG;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_BFM_DATA,
-				1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX_MAC_STOP_EP5_ACCESS;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_BFM_CTRL,
-				1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX_MAC_RX_PATH_READY | AX_MAC_TX_PATH_READY;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_PATH,
-				1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	return 0;
-}
-#endif
-
 static int ax88179a_link_reset(struct ax_device *axdev)
 {
 	struct net_device *netdev = axdev->netdev;
@@ -2379,12 +2276,6 @@ static int ax88179a_link_reset(struct ax_device *axdev)
 	ret = ax88179a_link_setting(axdev);
 	if (ret < 0)
 		return ret;
-
-#ifdef ENABLE_QUEUE_PRIORITY
-	ret = axdev->driver_info->queue_priority(axdev);
-	if (ret < 0)
-		return ret;
-#endif
 
 	ax88179a_chk_eee(axdev);
 	ax88179a_eee_setting(axdev, axdev->eee_enabled);
@@ -2612,7 +2503,6 @@ static int ax88279_link_setting(struct ax_device *axdev)
 					&reg8);
 		if (ret < 0)
 			return ret;
-
 
 		medium_mode |= AX_MEDIUM_GIGAMODE;
 		break;
@@ -2858,7 +2748,6 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 		if (ret < 0)
 			return ret;
 
-
 		medium_mode |= AX_MEDIUM_GIGAMODE;
 		break;
 	case ETHER_LINK_100:
@@ -2911,7 +2800,6 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
 		if (ret < 0)
 			return ret;
-
 
 		reg8[0] = 0x90;
 		reg8[1] = 0xE2;
@@ -3040,32 +2928,11 @@ static int ax88279a_link_setting(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
-#ifdef ENABLE_COE
 	reg32 = 0x7ffff;
 	ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x1034, 0x0107, 4, &reg32);
 	if (ret < 0)
 		return ret;
-#endif
 
-#ifdef ENABLE_QAV
-	ax_read_cmd(axdev, AX_PBUS_A32, 0x0000, 0x0015, 4, &reg32, 0);
-	reg32 |= 0x0000000F;
-	ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x0000, 0x0015, 4, &reg32);
-	if (ret < 0)
-		return ret;
-
-	reg32 = 0x19191919;
-	ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x0004, 0x0015, 4, &reg32);
-	if (ret < 0)
-		return ret;
-#endif
-
-#ifdef ENABLE_RX_PREEMPT
-	reg32 = 0x1;
-	ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x0100, 0x0015, 4, &reg32);
-	if (ret < 0)
-		return ret;
-#endif
 	reg16 = AX_MAC_RX_PATH_READY | AX_MAC_TX_PATH_READY;
 	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_PATH,
 				1, 1, &reg16);
@@ -3098,97 +2965,6 @@ out:
 	return 0;
 }
 
-static int ax88279_queue_setting(struct ax_device *axdev)
-{
-	u8 reg8;
-	int ret;
-
-	reg8 = AX_RX_CTL_STOP;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = 0;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-				AX88179A_MAC_PATH, 1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	axdev->rxctl |= AX_RX_CTL_START | AX_RX_CTL_AB | AX_RX_CTL_DROPCRCERR;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL,
-				2, 2, &axdev->rxctl);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX88279_HIGH_QUEUE_POINT;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-				AX88179A_MAC_QUEUE_POINT, 1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX_TX_QUEUE_SET | AX_TX_QUEUE_CFG;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_BFM_DATA,
-				1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX_MAC_MIQFFCTRL_FORMAT | AX_MAC_MIQFFCTRL_DROP_CRC |
-	       AX_MAC_STOP_EP5_ACCESS | AX_MAC_STOP_EP3_ACCESS |
-	       AX_MAC_LSO_ERR_EN;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-				AX88179A_MAC_BFM_CTRL, 1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	reg8 = AX_EP5_DAT_ERROR_HANDLE;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_EP5_EHR,
-				1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	switch (axdev->link_info.eth_speed) {
-	case ETHER_LINK_2500:
-		reg8 = AX_TX_QUEUE_CFG | AX_TX_Q1_AHB_FC_EN |
-		       AX_XGMII_EN | AX_TX_Q2_AHB_FC_EN;
-		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-					AX88179A_BFM_DATA, 1, 1, &reg8);
-		if (ret < 0)
-			return ret;
-		break;
-	case ETHER_LINK_1000:
-	case ETHER_LINK_100:
-		reg8 = AX_TX_QUEUE_CFG | AX_TX_Q1_AHB_FC_EN |
-		       AX_TX_Q2_AHB_FC_EN;
-		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-					AX88179A_BFM_DATA, 1, 1, &reg8);
-		if (ret < 0)
-			return ret;
-		break;
-	case ETHER_LINK_10:
-		reg8 = 0;
-		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-					AX88179A_MAC_QUEUE_POINT, 1, 1, &reg8);
-		if (ret < 0)
-			return ret;
-
-		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
-					AX88179A_BFM_DATA, 1, 1, &reg8);
-		if (ret < 0)
-			return ret;
-		break;
-	default:
-		break;
-	};
-
-	reg8 = AX_MAC_RX_PATH_READY | AX_MAC_TX_PATH_READY;
-	ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_PATH,
-				1, 1, &reg8);
-	if (ret < 0)
-		return ret;
-
-	return 0;
-}
-
 static int ax88279_link_reset(struct ax_device *axdev)
 {
 	int ret;
@@ -3200,12 +2976,6 @@ static int ax88279_link_reset(struct ax_device *axdev)
 	ret = ax88279_link_setting(axdev);
 	if (ret < 0)
 		return ret;
-
-#ifdef ENABLE_QUEUE_PRIORITY
-	ret = axdev->driver_info->queue_priority(axdev);
-	if (ret < 0)
-		return ret;
-#endif
 
 #ifdef ENABLE_PTP_FUNC
 	if (axdev->driver_info->ptp_init)
@@ -3255,206 +3025,6 @@ inline void ax88179a_rx_checksum(struct sk_buff *skb, const struct _179a_rx_pkt_
 	}
 }
 
-#ifdef ENABLE_RX_PREEMPT
-static void _print_raw(u8 *data, u32 length)
-{
-	int i;
-
-	for (i = 0; i < length; i += 8) {
-		printk("%02x %02x %02x %02x %02x %02x %02x %02x", data[i],
-		       data[i + 1], data[i + 2], data[i + 3], data[i + 4],
-		       data[i + 5], data[i + 6], data[i + 7]);
-	}
-}
-
-static void _print_complete_pb(struct pkt_buff *pb);
-
-static int ax_smd_index_compare(struct frag_pkt *curr, struct frag_pkt *prev)
-{
-	switch (curr->smd) {
-	case S:
-		return AX_DISCARD_N_ADD;
-	case C:
-		if (curr->smd_index == prev->smd_index)
-			return AX_ADD;
-		else
-			return AX_DISCARD;
-	default:
-		return 0;
-	}
-
-	return 0;
-}
-
-static int ax_frag_cnt_compare(struct frag_pkt *curr, struct frag_pkt *prev)
-{
-	u8 conv_index;
-
-	switch (prev->smd) {
-	case S:
-		if (curr->p_frag_cnt & FRAG0) {
-			return AX_ADD;
-		} else {
-			return AX_DISCARD;
-		}
-	case C:
-		conv_index = ((curr->p_frag_cnt) + IDX_OFF) % TOTAL_CNT;
-		if (!((prev->p_frag_cnt - conv_index) % TOTAL_CNT))
-			return AX_ADD;
-		else
-			return AX_DISCARD;
-	default:
-		return 0;
-	}
-
-	return 0;
-}
-
-static int check_pkt_if_valid(struct frag_pkt *pkt, struct pkt_buff *pb)
-{
-	switch (pkt->smd) {
-	case S:
-		if (!pb->len)
-			return AX_ADD;
-		else
-			return ax_smd_index_compare(pkt, pb->prev);
-	case C:
-		if (!pb->len)
-			return AX_DISCARD;
-		else
-			return ax_smd_index_compare(pkt, pb->prev) &
-					ax_frag_cnt_compare(pkt, pb->prev);
-	default:
-		return 0;
-	};
-
-	return 0;
-}
-
-static void ax_reset_pkt_buff(struct pkt_buff *pb)
-{
-	if (!pb || !pb->len)
-		return;
-
-	pb->len = 0;
-	pb->total_len = 0;
-	pb->index = -1;
-	pb->head = NULL;
-	pb->prev = NULL;
-}
-
-static void ax_update_pkt_buff(struct frag_pkt *curr, struct pkt_buff *pb)
-{
-	if (curr->drop) {
-		ax_reset_pkt_buff(pb);
-		return;
-	}
-
-	int ret = check_pkt_if_valid(curr, pb);
-
-	switch (ret) {
-	case AX_DISCARD:
-		ax_reset_pkt_buff(pb);
-		curr->drop = 1;
-		break;
-	case AX_DISCARD_N_ADD:
-		ax_reset_pkt_buff(pb);
-		fallthrough;
-	case AX_ADD:
-		if (!pb->head) {
-			pb->head = curr;
-			pb->prev = curr;
-		} else {
-			pb->prev->next = curr;
-			curr->next = NULL;
-			pb->prev = curr;
-		}
-		pb->total_len += (curr->pkt_len);
-		pb->len++;
-		pb->index++;
-		break;
-	default:
-		break;
-	}
-}
-
-
-static unsigned char *ax_reassemble_skb(struct pkt_buff *pb)
-{
-	struct frag_pkt *tmp = pb->head;
-	int data_len = 0;
-	unsigned char *buffer, *buf_ptr;
-
-	buffer = kmalloc(pb->total_len, GFP_ATOMIC);
-	if (!buffer) {
-		kfree(buffer);
-		goto next;
-	}
-	buf_ptr = buffer;
-	_print_complete_pb(pb);
-	while (tmp) {
-		data_len = tmp->pkt_len;
-		memcpy(buf_ptr, tmp->data, data_len);
-		buf_ptr += data_len;
-		tmp = tmp->next;
-	}
-	ax_reset_pkt_buff(pb);
-
-next:
-	return buffer;
-}
-
-static void ax_init_fpkt(struct frag_pkt *fpkt, struct _179a_rx_pkt_header *pkt_hdr)
-{
-	fpkt->p_pkt_type = pkt_hdr->p_pkt_type;
-	fpkt->p_frag_cnt = pkt_hdr->p_frag_cnt;
-
-	if (pkt_hdr->eorp) {
-		fpkt->smd = !(fpkt->p_frag_cnt) ? S : C;
-		fpkt->smd_index = ((fpkt->p_pkt_type) + IDX_OFF) % TOTAL_CNT;
-		fpkt->crcg = pkt_hdr->crcg;
-		fpkt->mcrcg = pkt_hdr->mcrcg;
-		if (unlikely(!(fpkt->crcg ^ fpkt->mcrcg))) {
-			fpkt->drop = 1;
-			return;
-		}
-		fpkt->preempted = 1;
-	} else {
-		fpkt->smd = !(fpkt->p_pkt_type) ? E :
-			    (fpkt->p_pkt_type == 9) ? V : R;
-		fpkt->crcg = 1;
-		fpkt->drop = 0;
-		fpkt->preempted = 0;
-	}
-}
-
-static void _print_complete_pb(struct pkt_buff *pb)
-{
-		if (!pb) {
-				printk(KERN_WARNING "print_complete_pb: pkt_buff is NULL\n");
-				return;
-		}
-
-	struct frag_pkt *tmp = pb->head;
-	unsigned char smd;
-	u8 smd_index, cnt, crcg, mcrcg;
-
-	printk(KERN_DEBUG "*** complete [len: %d] ***\n", pb->len);
-
-	while (tmp) {
-		smd = (tmp->smd == 1) ? 's' : 'c';
-		smd_index = tmp->smd_index;
-		cnt = tmp->p_frag_cnt;
-		crcg = tmp->crcg;
-		mcrcg = tmp->mcrcg;
-		printk(KERN_DEBUG " *packet %c%d, frag %d, mcrcg %d, crcg %d\n",
-		       smd, smd_index, cnt, mcrcg, crcg);
-		tmp = tmp->next;
-	}
-}
-#endif
-
-#ifdef ENABLE_COE
 static u8 static_DA_SA[] = { 0x00, 0x12, 0x34, 0x56, 0x78, 0x9A,
 			     0x00, 0x55, 0x55, 0x55, 0x55 };
 static void rx_coe_status_append(struct sk_buff *skb, u16 coe_status)
@@ -3489,14 +3059,11 @@ static void rx_coe_status_append(struct sk_buff *skb, u16 coe_status)
 // 	if (coe_status & 0x30) //L4_TYPE
 // 		skb->ip_summed = CHECKSUM_UNNECESSARY;
 // }
-#endif
 
 static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			      int *work_done, int budget)
 {
-#ifndef ENABLE_RX_TASKLET
 	struct napi_struct *rx_napi = &axdev->rx_napi;
-#endif
 	struct net_device *netdev = axdev->netdev;
 	struct net_device_stats *stats = ax_get_stats(netdev);
 	struct _179a_rx_pkt_header pkt_hdr;
@@ -3567,11 +3134,7 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			bool do_zc = desc->page && !desc->zc_blocked && (pkt_len > 256);
 			u32 alloc_len = do_zc ? 128 : pkt_len;
 
-#ifdef ENABLE_RX_TASKLET
-			skb = netdev_alloc_skb(netdev, alloc_len);
-#else
 			skb = napi_alloc_skb(rx_napi, alloc_len);
-#endif
 			if (!skb) {
 				stats->rx_dropped++;
 				goto find_next_rx;
@@ -3606,11 +3169,7 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 #endif
 		skb->protocol = eth_type_trans(skb, netdev);
 		if (*work_done < budget) {
-#ifdef ENABLE_RX_TASKLET
-			netif_receive_skb(skb);
-#else
 			napi_gro_receive(rx_napi, skb);
-#endif
 
 			*work_done += 1;
 			stats->rx_packets++;
@@ -3627,9 +3186,7 @@ find_next_rx:
 static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			      int *work_done, int budget)
 {
-#ifndef ENABLE_RX_TASKLET
 	struct napi_struct *rx_napi = &axdev->rx_napi;
-#endif
 	struct net_device *netdev = axdev->netdev;
 	struct net_device_stats *stats = ax_get_stats(netdev);
 	struct _179a_rx_pkt_header pkt_hdr;
@@ -3638,10 +3195,6 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	struct _179a_rx_header rx_header;
 	const u32 actual_length = desc->urb->actual_length;
 	u8 *rx_data;
-#ifdef ENABLE_RX_PREEMPT
-	u8 *skb_tmp_data = NULL;
-	int i = 0;
-#endif
 	u32 expected_hdr_offset = 0, rx_hdroffset = 0;
 	u16 pkt_count = 0;
 
@@ -3668,17 +3221,9 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 
 	pkt_hdr_ptr = ((u8 *)desc->head) + rx_hdroffset;
 
-#ifdef ENABLE_RX_PREEMPT
-	rx_data = (u8 *)desc->head;
-	skb_tmp_data = rx_data;
-#else
 	rx_data = desc->head;
-#endif
 	while (pkt_count--) {
 		struct sk_buff *skb;
-#ifdef ENABLE_RX_PREEMPT
-		struct frag_pkt *fpkt = &desc->fpkt[i];
-#endif
 		u32 pkt_len = 0;
 
 		u64 raw_pkt_hdr = get_unaligned_le64(pkt_hdr_ptr);
@@ -3707,61 +3252,20 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			pkt_len = raw_len - align_pad;
 		}
 
-#ifdef ENABLE_RX_PREEMPT
-		fpkt->pkt_len = pkt_len;
-		ax_init_fpkt(fpkt, &pkt_hdr);
-
-		if (fpkt->preempted) {
-			fpkt->data = (unsigned char *)rx_data;
-			fpkt->pkt_len = pkt_len;
-			printk("preempted: 0x%x | smd: 0x%x | p_frag_cnt: 0x%x\n",
-				fpkt->preempted, fpkt->smd, fpkt->p_frag_cnt);
-			ax_update_pkt_buff(fpkt, axdev->pb);
-		}
-
-		if (fpkt->drop) {
-			_print_raw((u8 *)rx_data, 64);
-			goto find_next_rx;
-		}
-
-		if (fpkt->mcrcg)
-			goto find_next_rx;
-
-		if (fpkt->preempted && fpkt->crcg) {
-			pkt_len = axdev->pb->total_len;
-			skb_tmp_data = ax_reassemble_skb(axdev->pb);
-		}
-#endif
-
-#ifdef ENABLE_RX_TASKLET
-		skb = netdev_alloc_skb(netdev, pkt_len);
-#else
 		skb = napi_alloc_skb(rx_napi, pkt_len);
-#endif
 		if (!skb) {
 			stats->rx_dropped++;
 			goto find_next_rx;
 		}
 
 		skb_put(skb, pkt_len);
-#ifdef ENABLE_RX_PREEMPT
-		memcpy(skb->data, skb_tmp_data, pkt_len);
-#else
 		memcpy(skb->data, rx_data + ((axdev->ipalign) ? 2 : 0), pkt_len);
-#endif
-#ifdef ENABLE_COE
 		rx_coe_status_append(skb, (u16)(raw_pkt_hdr & 0xFFFF));
 		pkt_len = skb->len;
-#endif
 		if (netdev->features & NETIF_F_RXCSUM){
 		ax88179a_rx_checksum(skb, &pkt_hdr);
 		}
 
-#ifndef ENABLE_COE
-		if (pkt_hdr.vlan_ind)
-			__vlan_hwaccel_put_tag(skb, htons(ETH_P_8021Q),
-						     pkt_hdr.vlan_tag & VLAN_VID_MASK);
-#endif
 #ifdef ENABLE_PTP_FUNC
 		if (pkt_hdr.PTP_ind) {
 			ax_rx_get_timestamp(skb, pkt_hdr_ptr + 8, axdev->ptp_delay);
@@ -3770,27 +3274,15 @@ static void ax88279a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 #endif
 		skb->protocol = eth_type_trans(skb, netdev);
 		if (*work_done < budget) {
-#ifdef ENABLE_RX_TASKLET
-			netif_receive_skb(skb);
-#else
 			napi_gro_receive(rx_napi, skb);
-#endif
 			*work_done += 1;
 			stats->rx_packets++;
-#ifdef ENABLE_RX_PREEMPT
-			stats->rx_bytes += axdev->pb->total_len;
-#else
 			stats->rx_bytes += pkt_len;
-#endif
 		} else {
 			__skb_queue_tail(&axdev->rx_queue, skb);
 		}
 
 find_next_rx:
-#ifdef ENABLE_RX_PREEMPT
-		skb_tmp_data += (pkt_len + 7) & 0x7FFF8;
-		i++;
-#endif
 		rx_data += (pkt_len + ((axdev->ipalign) ? 2 : 0) + 7) & 0x7FFF8;
 		pkt_hdr_ptr += 8;
 	}
@@ -4024,13 +3516,8 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 	struct sk_buff_head *tx_queue;
 	int ret, endpoint;
 
-#ifdef ENABLE_QUEUE_PRIORITY
-	endpoint = (desc->q_index == 1) ? 5 : 3;
-	tx_queue = &axdev->tx_queue[desc->q_index];
-#else
 	endpoint = 3;
 	tx_queue = axdev->tx_queue;
-#endif
 
 	ret = ax_fill_linear_tx_batch(axdev, desc, tx_queue, endpoint);
 
@@ -4071,13 +3558,6 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		axdev->tx_max_batch_pkts = desc->skb_num;
 	if (desc->urb->transfer_buffer_length > axdev->tx_max_batch_bytes)
 		axdev->tx_max_batch_bytes = desc->urb->transfer_buffer_length;
-
-#ifdef ENABLE_QUEUE_PRIORITY
-	if (endpoint == 5)
-		axdev->ep5_count++;
-	else
-		axdev->ep3_count++;
-#endif
 
 	return 0;
 }
@@ -4126,12 +3606,10 @@ static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 		axdev->ep3_count++;
 	else if (endpoint == 5)
 		axdev->ep5_count++;
-#ifndef ENABLE_QUEUE_PRIORITY
 	else if (endpoint == 7)
 		axdev->ep7_count++;
 	else if (endpoint == 9)
 		axdev->ep9_count++;
-#endif
 
 	return ret;
 }
@@ -4301,7 +3779,6 @@ const struct driver_info ax88279a_info = {
 	.unbind				= ax88179a_unbind,
 	.hw_init			= ax88279a_hw_init,
 	.stop				= ax88179a_stop,
-	.queue_priority		= ax88279_queue_setting,
 	.link_reset			= ax88279a_link_reset,
 	.link_setting		= ax88279a_link_setting,
 	.rx_fixup			= ax88279a_rx_fixup,
@@ -4324,9 +3801,6 @@ const struct driver_info ax88279_info = {
 	.unbind				= ax88179a_unbind,
 	.hw_init			= ax88179a_hw_init,
 	.stop				= ax88179a_stop,
-#ifdef ENABLE_QUEUE_PRIORITY
-	.queue_priority		= ax88279_queue_setting,
-#endif
 	.link_reset			= ax88279_link_reset,
 	.link_setting		= ax88279_link_setting,
 	.rx_fixup			= ax88179a_rx_fixup,
@@ -4349,9 +3823,6 @@ const struct driver_info ax88179a_info = {
 	.unbind				= ax88179a_unbind,
 	.hw_init			= ax88179a_hw_init,
 	.stop				= ax88179a_stop,
-#ifdef ENABLE_QUEUE_PRIORITY
-	.queue_priority		= ax88179a_queue_priority,
-#endif
 	.link_reset			= ax88179a_link_reset,
 	.link_setting		= ax88179a_link_setting,
 	.rx_fixup			= ax88179a_rx_fixup,
@@ -4374,9 +3845,6 @@ const struct driver_info ax88772d_info = {
 	.unbind				= ax88179a_unbind,
 	.hw_init			= ax88179a_hw_init,
 	.stop				= ax88179a_stop,
-#ifdef ENABLE_QUEUE_PRIORITY
-	.queue_priority		= ax88179a_queue_priority,
-#endif
 	.link_reset			= ax88179a_link_reset,
 	.link_setting		= ax88179a_link_setting,
 	.rx_fixup			= ax88179a_rx_fixup,

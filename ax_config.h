@@ -10,20 +10,10 @@
 #define ENABLE_MAC_PASS             0
 
 #define ENABLE_INT_AGGRESSIVE       1
-#define ENABLE_INT_POLLING          0
 #define ENABLE_AUTOSUSPEND          0
-#define ENABLE_TX_TASKLET           0
-#define ENABLE_RX_TASKLET           0
-
-#define ENABLE_QUEUE_PRIORITY       0
 
 #define ENABLE_LPM                  1
 #define ENABLE_SUSPEND_LP           1
-
-#define ENABLE_QAV                  0
-#define ENABLE_RX_PREEMPT           0
-#define ENABLE_COE                  1
-#define ENABLE_LSO                  1
 
 #define ENABLE_PTP_FUNC             1
 #define ENABLE_PTP_DEBUG            0
@@ -32,7 +22,6 @@
 #define ENABLE_PTP_PPS              0
 
 #define ENABLE_PTP_NORMAL_PKT       0
-
 
 // ==========================================
 // 2. Logic Mapping
@@ -66,39 +55,11 @@
 	#undef  ENABLE_INT_AGGRESSIVE
 #endif
 
-#if (ENABLE_INT_POLLING == 1)
-	#undef  ENABLE_INT_POLLING/
-	#define ENABLE_INT_POLLING
-#else
-	#undef  ENABLE_INT_POLLING
-#endif
-
 #if (ENABLE_AUTOSUSPEND == 1)
 	#undef  ENABLE_AUTOSUSPEND
 	#define ENABLE_AUTOSUSPEND
 #else
 	#undef  ENABLE_AUTOSUSPEND
-#endif
-
-#if (ENABLE_TX_TASKLET == 1)
-	#undef  ENABLE_TX_TASKLET
-	#define ENABLE_TX_TASKLET
-#else
-	#undef  ENABLE_TX_TASKLET
-#endif
-
-#if (ENABLE_RX_TASKLET == 1)
-	#undef  ENABLE_RX_TASKLET
-	#define ENABLE_RX_TASKLET
-#else
-	#undef  ENABLE_RX_TASKLET
-#endif
-
-#if (ENABLE_QUEUE_PRIORITY == 1)
-	#undef  ENABLE_QUEUE_PRIORITY
-	#define ENABLE_QUEUE_PRIORITY
-#else
-	#undef  ENABLE_QUEUE_PRIORITY
 #endif
 
 #if (ENABLE_LPM == 1)
@@ -113,34 +74,6 @@
 	#define ENABLE_SUSPEND_LP
 #else
 	#undef  ENABLE_SUSPEND_LP
-#endif
-
-#if (ENABLE_QAV == 1)
-	#undef  ENABLE_QAV
-	#define ENABLE_QAV
-#else
-	#undef  ENABLE_QAV
-#endif
-
-#if (ENABLE_RX_PREEMPT == 1)
-	#undef  ENABLE_RX_PREEMPT
-	#define ENABLE_RX_PREEMPT
-#else
-	#undef  ENABLE_RX_PREEMPT
-#endif
-
-#if (ENABLE_COE == 1)
-	#undef  ENABLE_COE
-	#define ENABLE_COE
-#else
-	#undef  ENABLE_COE
-#endif
-
-#if (ENABLE_LSO == 1)
-	#undef  ENABLE_LSO
-	#define ENABLE_LSO
-#else
-	#undef  ENABLE_LSO
 #endif
 
 #if (ENABLE_PTP_FUNC == 1)

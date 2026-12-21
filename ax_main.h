@@ -110,11 +110,7 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 #define AX88179_MAX_RX					10 // 2 is for short packet
 #define AX88772_MAX_TX					4
 #define AX88772_MAX_RX					4
-#ifdef ENABLE_LSO
 #define AX88179_BUF_TX_SIZE				(72 * KB_SIZE)
-#else
-#define AX88179_BUF_TX_SIZE				(72 * KB_SIZE)
-#endif
 #define AX88772_BUF_TX_SIZE				(24 * KB_SIZE)
 #define TX_CASECADES_SIZE				(64 * KB_SIZE)
 #define INTBUFSIZE						8
@@ -150,7 +146,6 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 #define AX_ACCESS_MFAB					0x10
 #define AX_PHY_POLLING					0x90
 
-#ifdef ENABLE_LSO
 #define IHL 							0x0F
 #define NEXT_HDR 						0xFF
 #define IPV4_URG_NON_LINEAR 			38
@@ -161,7 +156,6 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 #define IPV6_URG_LINEAR 				72
 #define IPV6_WIN_NON_LINEAR 			54
 #define IPV6_WIN_LINEAR 				68
-#endif
 #define PHYSICAL_LINK_STATUS			0x02
 	#define	AX_USB_SS					0x04
 	#define	AX_USB_HS					0x02
@@ -381,8 +375,6 @@ enum ax_driver_flags {
 	AX_SCHEDULE_NAPI_TX,
 	AX_SCHEDULE_NAPI_RX,
 	AX_EN_RX,
-	AX_SCHEDULE_TASKLET_TX,
-	AX_SCHEDULE_TASKLET_RX,
 	AX_TX_URB_TIMEOUT,
 	AX_TX_URB_COMPLETED,
 };
@@ -396,23 +388,6 @@ enum ax_chip_version {
 };
 
 struct ax_device;
-#ifdef ENABLE_RX_PREEMPT
-struct frag_pkt {
-	u8 	preempted	:1;
-	u8 	mcrcg		:1;
-	u8 	crcg		:1;
-	u8 	drop		:1;
-	u8 	smd;
-	u8 	smd_index;
-	u8 	p_frag_cnt;
-	u8 	p_pkt_type;
-	u32 pkt_len;
-
-	unsigned char 	*data;
-	struct sk_buff 	*skb;
-	struct frag_pkt *next;
-};
-#endif
 
 struct rx_desc {
 	struct list_head 	list;
@@ -424,9 +399,6 @@ struct rx_desc {
 	void				*head;
 	dma_addr_t			dma;
 	bool				is_coherent;
-#ifdef ENABLE_RX_PREEMPT
-	struct frag_pkt 	fpkt[8192];
-#endif
 };
 
 enum __ax_tx_flags {
@@ -483,44 +455,6 @@ struct ax_link_info {
 	   usb_speed	: 4;
 } __packed;
 
-#ifdef ENABLE_RX_PREEMPT
-#define IDX_OFF		3
-#define TOTAL_CNT	4
-
-struct pkt_buff {
-	int8_t 			index;
-	u8 				len;
-	struct frag_pkt *head;
-	struct frag_pkt *prev;
-	u32				total_len;
-};
-
-enum preempt_buff_action {
-	AX_DISCARD = 1,
-	AX_ADD,
-	AX_DISCARD_N_ADD,
-};
-
-enum frag_cnt {
-	START,
-	FRAG0,
-	FRAG1,
-	FRAG2,
-	FRAG3,
-	UNKNOWN_FRAG = 7,
-};
-
-enum smd {
-	E = 0,
-	S,
-	C,
-	V,
-	R,
-	ERR,
-};
-#endif
-
-#ifdef ENABLE_COE
 struct rx_coe_status {
 	u16 TCOMatch 	: 1;
 	u16 NodeIdMatch : 1;
@@ -534,16 +468,12 @@ struct rx_coe_status {
 	u16 L3PktType 	: 2;
 	u16 CSErr 		: 1;
 } __packed;
-#endif
 struct ax_device {
 	unsigned long 				flags;
 	struct usb_device 			*udev;
 	struct usb_interface 		*intf;
 	struct net_device 			*netdev;
 	const struct driver_info 	*driver_info;
-#ifdef ENABLE_RX_PREEMPT
-	struct pkt_buff *pb;
-#endif
 	struct urb 					*intr_urb;
 	struct list_head 			rx_done, tx_free[AX_TX_MAX_QUEUE_SIZE];
 	struct sk_buff_head 		tx_queue[AX_TX_MAX_QUEUE_SIZE];
@@ -552,16 +482,8 @@ struct ax_device {
 	struct delayed_work 		schedule;
 	struct mii_if_info 			mii;
 	struct mutex 				control;
-#ifdef ENABLE_TX_TASKLET
-	struct tasklet_struct 		tx_tl[AX_TX_MAX_QUEUE_SIZE];
-#else
 	struct napi_struct 			tx_napi[AX_TX_MAX_QUEUE_SIZE];
-#endif
-#ifdef ENABLE_RX_TASKLET
-	struct tasklet_struct 		rx_tl;
-#else
 	struct napi_struct 			rx_napi;
-#endif
 
 	int 						intr_interval;
 	u64 						ptp_delay;
@@ -586,9 +508,6 @@ struct ax_device {
 	u8 							fw_version[4];
 	u32							ephy_fw_version;
 	u16 						ep1_bytes_per_interval;
-#ifdef ENABLE_INT_POLLING
-	bool 						int_polling_enable;
-#endif
 	struct ax_link_info 		link_info;
 	struct ax_link_info 		intr_link_info;
 	u8  						eee_enabled;
@@ -655,10 +574,6 @@ struct ax_device {
 #define CHIP_40PIN				0x03
 #define CHIP_32PIN				0x02
 	u8 							chip_pin;
-#ifdef ENABLE_INT_POLLING
-#define INT_POLLING_TIMER		128	/* in milliseconds */
-	struct delayed_work 		int_polling_work;
-#endif
 	unsigned 					autosuspend_is_supported : 1;
 	struct tx_desc 				tx_list[AX_TX_MAX_QUEUE_SIZE][32];
 	struct rx_desc 				rx_list[32];
@@ -669,7 +584,6 @@ struct driver_info {
 	void	(*unbind)(struct ax_device *axdev);
 	int		(*hw_init)(struct ax_device *axdev, int no_pm);
 	int		(*stop)(struct ax_device *axdev);
-	int		(*queue_priority)(struct ax_device *axdev);
 	void	(*rx_fixup)(struct ax_device *axdev, struct rx_desc *desc,
 			    int *work_done, int budget);
 	int		(*tx_fixup)(struct ax_device *axdev, struct tx_desc *desc);
@@ -812,7 +726,6 @@ void ax_mmd_write(struct net_device *netdev, int dev_addr, int reg, int val);
 
 int ax_mdio_read(struct net_device *netdev, int phy_id, int reg);
 void ax_mdio_write(struct net_device *netdev, int phy_id, int reg, int val);
-
 
 int ax_usb_command(struct ax_device *axdev, struct _ax_ioctl_command *info);
 

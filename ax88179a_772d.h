@@ -153,12 +153,7 @@
 
 struct _179a_rx_pkt_header {
 #ifdef __BIG_ENDIAN
-#ifdef ENABLE_RX_PREEMPT
-	u64	p_pkt_type		:4,
-		p_frag_cnt		:3,
-#else
 	u64	reserved		:7,
-#endif
 		PTP_ind			:1,
 		WUF_ind			:6,
 		WUF_wake		:1,
@@ -167,13 +162,7 @@ struct _179a_rx_pkt_header {
 		drop			:1,
 		length			:15,
 		BMC				:1,
-#ifdef ENABLE_RX_PREEMPT
-		mcrcg			:1,
-		crcg			:1,
-		eorp			:1,
-#else
 		reserved2		:3,
-#endif
 		RxOk			:1,
 		vlan_ind		:1,
 		node_ID_match	:1,
@@ -193,13 +182,7 @@ struct _179a_rx_pkt_header {
 		node_ID_match	:1,
 		vlan_ind		:1,
 		RxOk			:1,
-#ifdef ENABLE_RX_PREEMPT
-		eorp			:1,
-		crcg			:1,
-		mcrcg			:1,
-#else
 		reserved2		:3,
-#endif
 		BMC				:1,
 		length			:15,
 		drop			:1,
@@ -208,12 +191,7 @@ struct _179a_rx_pkt_header {
 		WUF_wake		:1,
 		WUF_ind			:6,
 		PTP_ind			:1,
-#ifdef ENABLE_RX_PREEMPT
-		p_frag_cnt		:3,
-		p_pkt_type		:4;
-#else
 		reserved		:7;
-#endif
 #endif
 } __packed;
 
