@@ -3368,6 +3368,17 @@ static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc
 			tx_hdr.vlan_info = tci;
 		}
 
+#ifdef ENABLE_PTP_FUNC
+		if (unlikely((skb_shinfo(skb)->tx_flags & SKBTX_HW_TSTAMP) && axdev->ptp_cfg)) {
+			struct sk_buff *ts_skb = skb_clone(skb, GFP_ATOMIC);
+			if (ts_skb) {
+				skb_shinfo(skb)->tx_flags |= SKBTX_IN_PROGRESS;
+				skb_queue_tail(&axdev->tx_timestamp, ts_skb);
+				set_bit(AX_TX_TIMESTAMPS, &desc->flags);
+			}
+		}
+#endif
+
 		memcpy(&raw_tx_hdr, &tx_hdr, sizeof(raw_tx_hdr));
 
 		if (want_sg) {

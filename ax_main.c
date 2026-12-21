@@ -918,19 +918,6 @@ resubmit:
 	}
 }
 
-static void *ax_alloc_dma_buf(struct usb_device *udev, size_t size, int node,
-			      dma_addr_t *dma, bool *is_coherent)
-{
-	void *buf = usb_alloc_coherent(udev, size, GFP_KERNEL | __GFP_NOWARN, dma);
-	if (buf) {
-		*is_coherent = true;
-		return buf;
-	}
-	*is_coherent = false;
-	*dma = 0;
-	return kmalloc_node(size, GFP_KERNEL, node);
-}
-
 static void ax_free_dma_buf(struct usb_device *udev, size_t size, void *buf,
 			    dma_addr_t dma, bool is_coherent)
 {
@@ -1496,8 +1483,7 @@ static int ax_stop_rx(struct ax_device *axdev)
 	for (i = 0; i < axdev->rx_max; i++)
 		usb_kill_urb(axdev->rx_list[i].urb);
 
-	while (!skb_queue_empty(&axdev->rx_queue))
-		dev_kfree_skb(__skb_dequeue(&axdev->rx_queue));
+	skb_queue_purge(&axdev->rx_queue);
 
 	return 0;
 }

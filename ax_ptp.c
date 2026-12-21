@@ -1231,7 +1231,7 @@ static void ax_tx_check_timestamp(struct ax_device *axdev, struct sk_buff *skb)
 			if (tx_ethertype == ETH_P_8021Q) {
 				vlan_size = 8;
 				skb_copy_from_linear_data_offset(skb,
-							 AX_ETHTYPE_OFFSET + 4,
+							 AX_ETHTYPE_OFFSET + 8,
 							 &tmp, 2);
 				tx_ethertype = ntohs(tmp);
 			}
@@ -1252,10 +1252,12 @@ static void ax_tx_check_timestamp(struct ax_device *axdev, struct sk_buff *skb)
 		ret = axdev->ptp_cfg->ptp_func->ptp_find_item(axdev, &ptp, skb);
 		if (ret < 0) {
 			dev_err(&axdev->intf->dev,
-					"Not found item from PTP queue");
-				return;
+				"Not found item from PTP queue");
+			dev_kfree_skb_any(skb);
 		}
+		return;
 	}
+	dev_kfree_skb_any(skb);
 }
 
 static void ax_tx_timestamp(struct ax_device *axdev)
@@ -1265,15 +1267,10 @@ static void ax_tx_timestamp(struct ax_device *axdev)
 	printk("%s\n", __func__);
 #endif
 
-	while (!skb_queue_empty(tx_timestamp)) {
-		struct sk_buff *skb;
+	struct sk_buff *skb;
 
-		skb = __skb_dequeue(tx_timestamp);
-		if (!skb)
-			return;
-
+	while ((skb = skb_dequeue(tx_timestamp)) != NULL)
 		ax_tx_check_timestamp(axdev, skb);
-	}
 }
 
 static void ax88179a_ptp_ts_callback(struct urb *urb)
@@ -1613,6 +1610,8 @@ static struct ax_ptp_func ax88279a_ptp_func = {
 void ax_ptp_unregister(struct ax_device *axdev)
 {
 	struct ax_ptp_cfg *ptp_cfg = axdev->ptp_cfg;
+
+	skb_queue_purge(&axdev->tx_timestamp);
 
 	if (axdev->driver_info->ptp_remove)
 		axdev->driver_info->ptp_remove(axdev);
