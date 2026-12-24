@@ -38,7 +38,6 @@ all:
 	$(MAKE) -C $(KDIR) M=$(PWD) $(KBUILD_ARGS) W=1 C=2 modules
 	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) ax88179_programmer.c -o ax88179_programmer
 	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) ax88179a_programmer.c -o ax88179b_179a_772e_772d_programmer
-	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) ax88279_programmer.c -o ax88279a_279_programmer
 	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) ax88179a_ieee.c -o ax88279_179ab_772e_ieee
 	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) axcmd.c -o axcmd
 
