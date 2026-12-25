@@ -367,6 +367,8 @@ void ax88179a_get_strings(struct net_device *netdev, u32 stringset, u8 *data)
 	case ETH_SS_STATS:
 		memcpy(data, ax88179a_gstrings, sizeof(ax88179a_gstrings));
 		break;
+	default:
+		break;
 	}
 }
 
@@ -469,6 +471,8 @@ void ax88279a_get_strings(struct net_device *netdev, u32 stringset, u8 *data)
 	switch (stringset) {
 	case ETH_SS_STATS:
 		memcpy(data, ax88279a_gstrings, sizeof(ax88279a_gstrings));
+		break;
+	default:
 		break;
 	}
 }
@@ -683,22 +687,24 @@ int ax88179a_read_version(struct ax_device *axdev,
 	DEBUG_PRINTK("%s - Start", __func__);
 
 	ret = ax88179a_get_fw_version(axdev);
+	if (ret < 0)
+		return ret;
 
 	if (axdev->chip_version >= AX_VERSION_AX88279) {
 		ax88279_get_ephy_fw_version(axdev);
 
-		sprintf(temp, "v%d.%d.%d.%d_%08X",
-		axdev->fw_version[0], axdev->fw_version[1],
-		axdev->fw_version[2], axdev->fw_version[3],
-		axdev->ephy_fw_version);
+		scnprintf(temp, sizeof(temp), "v%d.%d.%d.%d_%08X",
+			  axdev->fw_version[0], axdev->fw_version[1],
+			  axdev->fw_version[2], axdev->fw_version[3],
+			  axdev->ephy_fw_version);
 
 		memcpy(&info->version.version, temp, 32);
 	} else {
-	sprintf(temp, "v%d.%d.%d.%d",
-		axdev->fw_version[0], axdev->fw_version[1],
-		axdev->fw_version[2], axdev->fw_version[3]);
+		scnprintf(temp, sizeof(temp), "v%d.%d.%d.%d",
+			  axdev->fw_version[0], axdev->fw_version[1],
+			  axdev->fw_version[2], axdev->fw_version[3]);
 
-	memcpy(&info->version.version, temp, 16);
+		memcpy(&info->version.version, temp, 16);
 	}
 
 	return ret;
@@ -707,15 +713,18 @@ int ax88179a_read_version(struct ax_device *axdev,
 int ax88179a_get_dev_desc(struct ax_device *axdev,
 				struct _ax_ioctl_command *info)
 {
-	char serial_num[19];
+	char serial_num[19] = {0};
 	uint32_t serial_num_size = sizeof(serial_num);
+	int ret;
 
 	DEBUG_PRINTK("%s - Start", __func__);
 
 	info->ax_dev_desc.bcd_id = le16_to_cpu(axdev->udev->descriptor.bcdDevice);
 
-	usb_string(axdev->udev, axdev->udev->descriptor.iSerialNumber,
-					serial_num, serial_num_size);
+	ret = usb_string(axdev->udev, axdev->udev->descriptor.iSerialNumber,
+			 serial_num, serial_num_size);
+	if (ret < 0)
+		return ret;
 	memcpy(info->ax_dev_desc.serial_num, serial_num, serial_num_size);
 
 	return 0;
@@ -826,11 +835,10 @@ int ax88179a_program_efuse(struct ax_device *axdev,
 
 	DEBUG_PRINTK("%s - Start offset: %d (0x%x)", __func__, offset, offset);
 
-	ret = copy_from_user(buf, (void __user *)info->flash.buf, 20);
-	if (ret) {
+	if (copy_from_user(buf, (void __user *)info->flash.buf, 20)) {
 		netdev_err(axdev->netdev,
 			   "copy_from_user efuse offset: 0x%x failed", offset);
-		return ret;
+		return -EFAULT;
 	}
 
 	ret = ax_write_cmd(axdev, AX_ACCESS_EFUSE, offset, 0, 20, buf);
@@ -860,14 +868,13 @@ int ax88179a_dump_efuse(struct ax_device *axdev, struct _ax_ioctl_command *info)
 		return ret;
 	}
 
-	ret = copy_to_user((void __user *)info->flash.buf, buf, 20);
-	if (ret) {
+	if (copy_to_user((void __user *)info->flash.buf, buf, 20)) {
 		netdev_err(axdev->netdev,
 			   "copy_to_user efuse offset: 0x%x failed", offset);
-		return ret;
+		return -EFAULT;
 	}
 
-	return ret;
+	return 0;
 }
 
 int ax88179a_boot_to_rom(struct ax_device *axdev,
@@ -993,48 +1000,48 @@ int ax88179a_sw_reset(struct ax_device *axdev, struct _ax_ioctl_command *info)
 	return 0;
 }
 
-#define _MDIO_WRITE(offset, value) \
-	ax_mdio_write(netdev, phy_id, offset, value)
+#define AX_MDIO_WRITE(offset, value) \
+	ax_mdio_write(netdev, phy_id, (offset), (value))
 
-#define _PBUS_WRITE(offset, value) ({		\
-	u32 __reg32 = (u32) (value);			\
-	ax_write_cmd(axdev, AX_PBUS_A32,		\
-		(offset & 0xFFFF), (offset >> 16), 	\
-		4, &__reg32);						\
+#define AX_PBUS_WRITE(offset, value) ({\
+	u32 __reg32 = (u32)(value);\
+	ax_write_cmd(axdev, AX_PBUS_A32,\
+		((offset) & 0xFFFF), ((offset) >> 16),\
+		4, &__reg32);\
 })
 void ax88279_ieee_test_2500_m4(struct ax_device *axdev,
 	struct _ax_ioctl_command *info) {
 	switch (info->ieee.subtype) {
 	case IEEE_2500M4_P1:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00142101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
-		_PBUS_WRITE(0x3089C, 0x000001FF);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00142101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x3089C, 0x000001FF);
 		break;
 	case IEEE_2500M4_P2:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00242101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
-		_PBUS_WRITE(0x3089C, 0x000001FF);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00242101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x3089C, 0x000001FF);
 
 		break;
 	case IEEE_2500M4_P3:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00442101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
-		_PBUS_WRITE(0x3089C, 0x000001FF);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00442101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x3089C, 0x000001FF);
 		break;
 	case IEEE_2500M4_P4:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00542101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
-		_PBUS_WRITE(0x3089C, 0x000001FF);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00542101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x3089C, 0x000001FF);
 		break;
 	case IEEE_2500M4_P5:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00642101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
-		_PBUS_WRITE(0x3089C, 0x000001FF);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00642101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x3089C, 0x000001FF);
 		break;
 	default:
 		break;
@@ -1045,37 +1052,37 @@ void ax88279_ieee_test_2500(struct ax_device *axdev,
 	struct _ax_ioctl_command *info) {
 	switch (info->ieee.type) {
 	case IEEE_2500M1:
-		_PBUS_WRITE(0x30008, 0x01000007);
-		_PBUS_WRITE(0x30200, 0x8F601101);
-		_PBUS_WRITE(0x30004, 0x00112101);
+		AX_PBUS_WRITE(0x30008, 0x01000007);
+		AX_PBUS_WRITE(0x30200, 0x8F601101);
+		AX_PBUS_WRITE(0x30004, 0x00112101);
 		break;
 	case IEEE_2500M2:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00122101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00122101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
 		break;
 	case IEEE_2500M3:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30200, 0x89611101);
-		_PBUS_WRITE(0x30004, 0x00132101);
-		_PBUS_WRITE(0x85024, 0x00000000);
-		_PBUS_WRITE(0x30200, 0x89601101);
-		_PBUS_WRITE(0x10608, 0x00000808);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30200, 0x89611101);
+		AX_PBUS_WRITE(0x30004, 0x00132101);
+		AX_PBUS_WRITE(0x85024, 0x00000000);
+		AX_PBUS_WRITE(0x30200, 0x89601101);
+		AX_PBUS_WRITE(0x10608, 0x00000808);
 		break;
 	case IEEE_2500M4:
 		ax88279_ieee_test_2500_m4(axdev, info);
 		break;
 	case IEEE_2500M5:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00152101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
-		_PBUS_WRITE(0x30080, 0x0C000006);
-		_PBUS_WRITE(0x30898, 0x01FF01ED);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00152101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x30080, 0x0C000006);
+		AX_PBUS_WRITE(0x30898, 0x01FF01ED);
 		break;
 	case IEEE_2500M6:
-		_PBUS_WRITE(0x30200, 0x8C611101);
-		_PBUS_WRITE(0x30004, 0x00162101);
-		_PBUS_WRITE(0x30200, 0x8C601101);
+		AX_PBUS_WRITE(0x30200, 0x8C611101);
+		AX_PBUS_WRITE(0x30004, 0x00162101);
+		AX_PBUS_WRITE(0x30200, 0x8C601101);
 		break;
 	default:
 		break;
@@ -1115,12 +1122,12 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 
 		switch (info->ieee.speed) {
 		case 2500:
-			_MDIO_WRITE(0x31, 0x0004);
-			_MDIO_WRITE(0x16, 0x0000);
-			_MDIO_WRITE(0x17, 0x0001);
-			_MDIO_WRITE(0x18, 0x0204);
-			_MDIO_WRITE(0x19, 0x0000);
-			_MDIO_WRITE(0x20, 0x0001);
+			AX_MDIO_WRITE(0x31, 0x0004);
+			AX_MDIO_WRITE(0x16, 0x0000);
+			AX_MDIO_WRITE(0x17, 0x0001);
+			AX_MDIO_WRITE(0x18, 0x0204);
+			AX_MDIO_WRITE(0x19, 0x0000);
+			AX_MDIO_WRITE(0x20, 0x0001);
 			ax_mmd_write(axdev->netdev, 0x1E, 0x800C, 0x0008);
 			ax_mmd_write(axdev->netdev, 0x1E, 0x800D, 0x0000);
 			ax_mmd_write(axdev->netdev, 0x1E, 0x800E, 0x1100);
@@ -1130,15 +1137,15 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 		case 100:
 			break;
 		case 10:
-			_MDIO_WRITE(0x00, 0x0100);
-			_MDIO_WRITE(0x0D, 0x001E);
-			_MDIO_WRITE(0x0E, 0x0145);
-			_MDIO_WRITE(0x0D, 0x401E);
-			_MDIO_WRITE(0x0E, 0x5010);
-			_MDIO_WRITE(0x0D, 0x001F);
-			_MDIO_WRITE(0x0E, 0x027B);
-			_MDIO_WRITE(0x0D, 0x401F);
-			_MDIO_WRITE(0x0E, 0x1177);
+			AX_MDIO_WRITE(0x00, 0x0100);
+			AX_MDIO_WRITE(0x0D, 0x001E);
+			AX_MDIO_WRITE(0x0E, 0x0145);
+			AX_MDIO_WRITE(0x0D, 0x401E);
+			AX_MDIO_WRITE(0x0E, 0x5010);
+			AX_MDIO_WRITE(0x0D, 0x001F);
+			AX_MDIO_WRITE(0x0E, 0x027B);
+			AX_MDIO_WRITE(0x0D, 0x401F);
+			AX_MDIO_WRITE(0x0E, 0x1177);
 			break;
 		default:
 			return -EINVAL;
@@ -1154,30 +1161,30 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 			ax88279_ieee_test_2500(axdev, info);
 			break;
 		case IEEE_1000M1:
-			_MDIO_WRITE(0x09, 0x2700);
+			AX_MDIO_WRITE(0x09, 0x2700);
 			break;
 		case IEEE_1000M2:
-			_MDIO_WRITE(0x09, 0x4700);
+			AX_MDIO_WRITE(0x09, 0x4700);
 			break;
 		case IEEE_1000M3:
-			_MDIO_WRITE(0x09, 0x6700);
+			AX_MDIO_WRITE(0x09, 0x6700);
 			break;
 		case IEEE_1000M4:
-			_MDIO_WRITE(0x09, 0x8700);
+			AX_MDIO_WRITE(0x09, 0x8700);
 			break;
 		case IEEE_100CA:
-			_MDIO_WRITE(0x00, 0x2100);
-			_MDIO_WRITE(0x0D, 0x001E);
-			_MDIO_WRITE(0x0E, 0x0145);
-			_MDIO_WRITE(0x0D, 0x401E);
-			_MDIO_WRITE(0x0E, 0x5010);
+			AX_MDIO_WRITE(0x00, 0x2100);
+			AX_MDIO_WRITE(0x0D, 0x001E);
+			AX_MDIO_WRITE(0x0E, 0x0145);
+			AX_MDIO_WRITE(0x0D, 0x401E);
+			AX_MDIO_WRITE(0x0E, 0x5010);
 			break;
 		case IEEE_100CB:
-			_MDIO_WRITE(0x00, 0x2100);
-			_MDIO_WRITE(0x0D, 0x001E);
-			_MDIO_WRITE(0x0E, 0x0145);
-			_MDIO_WRITE(0x0D, 0x401E);
-			_MDIO_WRITE(0x0E, 0x5018);
+			AX_MDIO_WRITE(0x00, 0x2100);
+			AX_MDIO_WRITE(0x0D, 0x001E);
+			AX_MDIO_WRITE(0x0E, 0x0145);
+			AX_MDIO_WRITE(0x0D, 0x401E);
+			AX_MDIO_WRITE(0x0E, 0x5018);
 			break;
 		case IEEE_10R:
 			ret = ax88179a_set_phy_power(axdev, false, 0);
@@ -1188,22 +1195,22 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 			ret = ax88179a_set_phy_power(axdev, true, 0);
 			if (ret < 0)
 				return ret;
-			_MDIO_WRITE(0x00, 0x0100);
-			_MDIO_WRITE(0x0D, 0x001E);
-			_MDIO_WRITE(0x0E, 0x0145);
-			_MDIO_WRITE(0x0D, 0x401E);
-			_MDIO_WRITE(0x0E, 0x5010);
-			_MDIO_WRITE(0x0D, 0x001F);
-			_MDIO_WRITE(0x0E, 0x027B);
-			_MDIO_WRITE(0x0D, 0x401F);
-			_MDIO_WRITE(0x0E, 0x1177);
-			_MDIO_WRITE(0x00, 0x0800);
-			_MDIO_WRITE(0x1F, 0x0001);
-			_MDIO_WRITE(0x1D, 0xF842);
+			AX_MDIO_WRITE(0x00, 0x0100);
+			AX_MDIO_WRITE(0x0D, 0x001E);
+			AX_MDIO_WRITE(0x0E, 0x0145);
+			AX_MDIO_WRITE(0x0D, 0x401E);
+			AX_MDIO_WRITE(0x0E, 0x5010);
+			AX_MDIO_WRITE(0x0D, 0x001F);
+			AX_MDIO_WRITE(0x0E, 0x027B);
+			AX_MDIO_WRITE(0x0D, 0x401F);
+			AX_MDIO_WRITE(0x0E, 0x1177);
+			AX_MDIO_WRITE(0x00, 0x0800);
+			AX_MDIO_WRITE(0x1F, 0x0001);
+			AX_MDIO_WRITE(0x1D, 0xF842);
 			ax_mmd_write(axdev->netdev, 0x1E, 0x01A3, 0x2);
 			ax_mmd_write(axdev->netdev, 0x1E, 0x01A4, 0x110e);
-			_MDIO_WRITE(0x1F, 0x0000);
-			_MDIO_WRITE(0x00, 0x0100);
+			AX_MDIO_WRITE(0x1F, 0x0000);
+			AX_MDIO_WRITE(0x00, 0x0100);
 			break;
 		case IEEE_10FF:
 			ret = ax88179a_set_phy_power(axdev, false, 0);
@@ -1214,32 +1221,32 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 			ret = ax88179a_set_phy_power(axdev, true, 0);
 			if (ret < 0)
 				return ret;
-			_MDIO_WRITE(0x00, 0x0100);
-			_MDIO_WRITE(0x0D, 0x001E);
-			_MDIO_WRITE(0x0E, 0x0145);
-			_MDIO_WRITE(0x0D, 0x401E);
-			_MDIO_WRITE(0x0E, 0x5010);
-			_MDIO_WRITE(0x0D, 0x001F);
-			_MDIO_WRITE(0x0E, 0x027B);
-			_MDIO_WRITE(0x0D, 0x401F);
-			_MDIO_WRITE(0x0E, 0x1177);
-			_MDIO_WRITE(0x00, 0x0800);
-			_MDIO_WRITE(0x1F, 0x0001);
-			_MDIO_WRITE(0x1D, 0xF840);
+			AX_MDIO_WRITE(0x00, 0x0100);
+			AX_MDIO_WRITE(0x0D, 0x001E);
+			AX_MDIO_WRITE(0x0E, 0x0145);
+			AX_MDIO_WRITE(0x0D, 0x401E);
+			AX_MDIO_WRITE(0x0E, 0x5010);
+			AX_MDIO_WRITE(0x0D, 0x001F);
+			AX_MDIO_WRITE(0x0E, 0x027B);
+			AX_MDIO_WRITE(0x0D, 0x401F);
+			AX_MDIO_WRITE(0x0E, 0x1177);
+			AX_MDIO_WRITE(0x00, 0x0800);
+			AX_MDIO_WRITE(0x1F, 0x0001);
+			AX_MDIO_WRITE(0x1D, 0xF840);
 			ax_mmd_write(axdev->netdev, 0x1E, 0x01A3, 0x0000);
-			_MDIO_WRITE(0x1F, 0x0000);
-			_MDIO_WRITE(0x00, 0x0100);
+			AX_MDIO_WRITE(0x1F, 0x0000);
+			AX_MDIO_WRITE(0x00, 0x0100);
 			break;
 		case IEEE_10MDI:
-			_MDIO_WRITE(0x00, 0x0100);
-			_MDIO_WRITE(0x0D, 0x001E);
-			_MDIO_WRITE(0x0E, 0x0145);
-			_MDIO_WRITE(0x0D, 0x401E);
-			_MDIO_WRITE(0x0E, 0x5010);
-			_MDIO_WRITE(0x0D, 0x001F);
-			_MDIO_WRITE(0x0E, 0x027B);
-			_MDIO_WRITE(0x0D, 0x401F);
-			_MDIO_WRITE(0x0E, 0x1177);
+			AX_MDIO_WRITE(0x00, 0x0100);
+			AX_MDIO_WRITE(0x0D, 0x001E);
+			AX_MDIO_WRITE(0x0E, 0x0145);
+			AX_MDIO_WRITE(0x0D, 0x401E);
+			AX_MDIO_WRITE(0x0E, 0x5010);
+			AX_MDIO_WRITE(0x0D, 0x001F);
+			AX_MDIO_WRITE(0x0E, 0x027B);
+			AX_MDIO_WRITE(0x0D, 0x401F);
+			AX_MDIO_WRITE(0x0E, 0x1177);
 			break;
 		default:
 			return -EINVAL;
@@ -3005,7 +3012,7 @@ static int ax88279a_link_reset(struct ax_device *axdev)
 	return 0;
 }
 
-inline void ax88179a_rx_checksum(struct sk_buff *skb, const struct _179a_rx_pkt_header *hdr)
+static inline void ax88179a_rx_checksum(struct sk_buff *skb, const struct _179a_rx_pkt_header *hdr)
 {
 	skb->ip_summed = CHECKSUM_NONE;
 
