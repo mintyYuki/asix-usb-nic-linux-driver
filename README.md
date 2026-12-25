@@ -15,7 +15,7 @@
 * Intended for standard Linux hosts. Embedded setups are not targeted and may fail (unverified).
 
 ## Hardware
-* Tested only on AX88179A and AX88179B. Other ASIX chips are unverified with no plans to add them.
+* Tested only on AX88179B, likely will work on AX88179A too. Other ASIX chips are unverified with no plans to add them.
 * Requires USB 3.2. Expected to fail on USB 1.1 and 2.0 (relies on USB 3.2 advanced features; untested).
 
 ## Build and Install
