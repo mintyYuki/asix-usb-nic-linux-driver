@@ -36,6 +36,9 @@ ccflags-y += -O3 -march=x86-64-v2 -mtune=generic $(DANGLING_FLAG)
 
 all:
 	$(MAKE) -C $(KDIR) M=$(PWD) $(KBUILD_ARGS) W=1 C=2 modules
+	rm -f compile_commands.json
+	$(MAKE) -C $(KDIR) M=$(PWD) $(KBUILD_ARGS) compile_commands.json
+	python3 -c 'import json; f="compile_commands.json"; d=json.load(open(f)); [x.update({"directory": "$(realpath $(KDIR))"}) for x in d]; json.dump(d, open(f, "w"), indent=2)'
 	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) ax88179_programmer.c -o ax88179_programmer
 	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) ax88179a_programmer.c -o ax88179b_179a_772e_772d_programmer
 	$(TOOL_CC) $(TOOL_EXTRA_CFLAGS) ax88179a_ieee.c -o ax88279_179ab_772e_ieee
@@ -67,7 +70,7 @@ endif
 
 clean:
 	$(MAKE) -C $(KDIR) M=$(PWD) $(KBUILD_ARGS) clean
-	rm -rf *_programmer *_ieee axcmd .tmp_versions
+	rm -rf *_programmer *_ieee axcmd .tmp_versions compile_commands.json
 
 udev_install:
 	install --group=root --owner=root --mode=0644 $(RULE_FILE) $(RULE_PATH)

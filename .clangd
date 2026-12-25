@@ -1,0 +1,27 @@
+CompileFlags:
+  Remove:
+    - -mpreferred-stack-boundary=*
+    - -mindirect-branch=*
+    - -mindirect-branch-register
+    - -mfunction-return=*
+    - -mrecord-mcount
+    - -fconserve-stack
+    - -fno-allow-store-data-races
+    - -fmin-function-alignment=*
+    - -fzero-init-padding-bits=*
+    - -fsanitize=bounds-strict
+    - -Wno-alloc-size-larger-than
+    - -Wno-dangling-pointer
+    - -Wno-stringop-truncation
+    - -Wno-stringop-overflow
+    - -Wno-format-truncation
+    - -Wno-format-overflow
+    - -Wno-packed-not-aligned
+    - -Wno-restrict
+    - -Wno-unused-but-set-variable
+    - -Wno-maybe-uninitialized
+Diagnostics:
+  ClangTidy:
+    Remove:
+      - portability-no-assembler
+      - misc-unused-parameters
