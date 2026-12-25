@@ -2397,7 +2397,6 @@ const struct net_device_ops ax88179a_netdev_ops = {
 	.ndo_stop				= ax_close,
 	.ndo_siocdevprivate		= ax88179a_siocdevprivate,
 	.ndo_eth_ioctl			= ax88179a_ioctl,
-	.ndo_do_ioctl			= ax88179a_ioctl,
 	.ndo_start_xmit			= ax_start_xmit,
 	.ndo_tx_timeout			= ax_tx_timeout,
 	.ndo_set_features		= ax88179_set_features,
@@ -2491,7 +2490,11 @@ static int __init ax_usb_driver_init(void)
 {
 	int ret;
 
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(7, 4, 0)
+	ret = usb_register_device_driver(&ax_usb_config_driver);
+#else
 	ret = usb_register_device_driver(&ax_usb_config_driver, THIS_MODULE);
+#endif
 	if (ret)
 		return ret;
 	return usb_register(&ax_usb_driver);
