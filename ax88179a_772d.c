@@ -3288,7 +3288,7 @@ find_next_rx:
 	}
 }
 
-static int ax_fill_linear_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
+static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 				   struct sk_buff_head *tx_queue, int endpoint)
 {
 	struct sk_buff_head skb_head;
@@ -3530,7 +3530,7 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 	endpoint = 3;
 	tx_queue = axdev->tx_queue;
 
-	ret = ax_fill_linear_tx_batch(axdev, desc, tx_queue, endpoint);
+	ret = ax_fill_tx_batch(axdev, desc, tx_queue, endpoint);
 
 	netif_tx_lock(axdev->netdev);
 	if (netif_queue_stopped(axdev->netdev) &&
@@ -3581,7 +3581,7 @@ static int ax88279a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 	endpoint = desc->q_index * 2 + 3;
 	tx_queue = &axdev->tx_queue[desc->q_index];
 
-	ret = ax_fill_linear_tx_batch(axdev, desc, tx_queue, endpoint);
+	ret = ax_fill_tx_batch(axdev, desc, tx_queue, endpoint);
 
 	netif_tx_lock(axdev->netdev);
 	if (__netif_subqueue_stopped(axdev->netdev, desc->q_index) &&
