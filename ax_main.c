@@ -16,7 +16,7 @@
  ******************************************************************************/
 #include "ax_main.h"
 #include <linux/unaligned.h>
-#include "ax88179a_772d.h"
+#include "ax88179a.h"
 #ifdef ENABLE_PTP_FUNC
 #include "ax_ptp.h"
 #endif
@@ -2422,13 +2422,7 @@ const struct net_device_ops ax88179a_netdev_ops = {
 
 static const struct usb_device_id ax_usb_table[] = {
 	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_179X, 0,
-			AX_BCDDEVICE_ID_772D, ax88772d_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_179X, 0,
 			AX_BCDDEVICE_ID_179A, ax88179a_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_179X, 0,
-			AX_BCDDEVICE_ID_279, ax88279_info),
-	ASIX_USB_DEVICE(USB_VENDOR_ID_ASIX, AX_DEVICE_ID_179X, 0,
-			AX_BCDDEVICE_ID_279A, ax88279a_info),
 	{/*END*/}
 };
 

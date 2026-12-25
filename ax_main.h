@@ -731,10 +731,6 @@ int ax_usb_command(struct ax_device *axdev, struct _ax_ioctl_command *info);
 
 int ax88179a_autosuspend_en(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
-void ax88279_ieee_test_2500_m4(struct ax_device *axdev,
-				struct _ax_ioctl_command *info);
-void ax88279_ieee_test_2500(struct ax_device *axdev,
-				struct _ax_ioctl_command *info);
 int ax88179a_ieee_test(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
 int ax88179a_sw_reset(struct ax_device *axdev,
@@ -760,7 +756,6 @@ int ax88179a_signature(struct ax_device *axdev,
 int ax88179a_get_dev_desc(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
 int ax88179a_get_fw_version(struct ax_device *axdev);
-void ax88279_get_ephy_fw_version(struct ax_device *axdev);
 int ax88179_write_eeprom(struct ax_device *axdev,
 				struct _ax_ioctl_command *info);
 int ax88179_read_eeprom(struct ax_device *axdev,

@@ -17,7 +17,7 @@
 #include "ax_main.h"
 #include <linux/unaligned.h>
 #include "ax_ptp.h"
-#include "ax88179a_772d.h"
+#include "ax88179a.h"
 
 #ifdef ENABLE_PTP_FUNC
 

@@ -244,10 +244,7 @@ struct _179a_tx_pkt_header {
 				    (((len) >> 16) & 0x1F)) & 0x7F)
 
 extern const struct net_device_ops ax88179a_netdev_ops;
-extern const struct driver_info ax88279a_info;
-extern const struct driver_info ax88279_info;
 extern const struct driver_info ax88179a_info;
-extern const struct driver_info ax88772d_info;
 int ax88179a_siocdevprivate(struct net_device *netdev, struct ifreq *rq,
 			    void __user *udata, int cmd);
 int ax88179a_ioctl(struct net_device *net, struct ifreq *rq, int cmd);
@@ -256,8 +253,4 @@ int ax88179a_get_sset_count(struct net_device *dev, int sset);
 void ax88179a_get_ethtool_stats(struct net_device *dev,
 				struct ethtool_stats *stats, u64 *data);
 void ax88179a_get_strings(struct net_device *netdev, u32 stringset, u8 *data);
-int ax88279a_get_sset_count(struct net_device *dev, int sset);
-void ax88279a_get_ethtool_stats(struct net_device *dev,
-				struct ethtool_stats *stats, u64 *data);
-void ax88279a_get_strings(struct net_device *netdev, u32 stringset, u8 *data);
 #endif /* End of __ASIX_AX88179A_772D_H */
