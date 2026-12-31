@@ -188,7 +188,6 @@ struct ptp_ring_settings {
 
 #define AX_PTP_RX_CTRL0						0x2000
 	#define AX_PTP_RXC0_EN					0x0001
-	#define AX_PTP_RXC0_XGMII_EN			0x0002
 	#define AX_RXC0_PARSER_L2_EN			0x0010
 	#define AX_RXC0_PARSER_L2_PTP_EN		0x0020
 	#define AX_RXC0_PARSER_IPV4_EN			0x0040
@@ -213,7 +212,6 @@ struct ptp_ring_settings {
 
 #define AX_PTP_TX_CTRL0						0x3000
 	#define AX_PTP_TXC0_EN					0x0001
-	#define AX_PTP_TXC0_XGMII_EN			0x0002
 	#define AX_TXC0_PARSER_L2_EN			0x0010
 	#define AX_TXC0_PARSER_L2_PTP_EN		0x0020
 	#define AX_TXC0_PARSER_IPV4_EN			0x0040

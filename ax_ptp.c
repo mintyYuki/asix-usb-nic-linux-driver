@@ -732,19 +732,6 @@ int ax88279_ptp_init(struct ax_device *axdev)
 		if (ret < 0)
 			return ret;
 		break;
-	case ETHER_LINK_2500:
-		reg32 = AX_PTP_RX_CTRL0_DEFAULT | AX_PTP_RXC0_XGMII_EN;
-		ret = ax_ptp_pbus_write(axdev, AX_PTP_RX_CTRL0, 4, &reg32);
-		if (ret < 0)
-			return ret;
-
-		reg32 = AX_PTP_TX_CTRL0_DEFAULT |
-				AX_PTP_TXC0_XGMII_EN 	|
-				(0x8 << AX_TXC0_VAL_DELAY_CNT_SHIFT);
-		ret = ax_ptp_pbus_write(axdev, AX_PTP_TX_CTRL0, 4, &reg32);
-		if (ret < 0)
-			return ret;
-		break;
 	default:
 		break;
 	}
@@ -803,43 +790,25 @@ int ax88279a_ptp_init(struct ax_device *axdev)
 	reg32 = 0x0000000A;
 	ax_ptp_pbus_write(axdev, PTP_LCK_TIMER_PERIOD, 4, &reg32);
 #else
-	if (link_info->eth_speed == ETHER_LINK_2500) {
-		/* CLK SEL for UTP clk */
-		ax_read_cmd(axdev, AX_PBUS_A32, 0x300C,
-			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32, 0);
-		mask  = 0x7 << 12;
-		value = 2 << 12;
-		reg32 &= ~mask;
-		reg32 |=  value;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x300C,
-			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
-		if (ret < 0)
-			return ret;
+	/* CLK SEL for UTP clk */
+	ret = ax_read_cmd(axdev, AX_PBUS_A32, 0x300C,
+			  AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32, 0);
+	if (ret < 0)
+		return ret;
+	mask = 0x7 << 12;
+	value = 2 << 12;
+	reg32 &= ~mask;
+	reg32 |= value;
+	ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x300C,
+			   AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
+	if (ret < 0)
+		return ret;
 
-		reg32 = 0x80000000;
-		ax_ptp_pbus_write(axdev, PTP_LCK_TIMER_ADDEND, 4, &reg32);
+	reg32 = 0x80000000;
+	ax_ptp_pbus_write(axdev, PTP_LCK_TIMER_ADDEND, 4, &reg32);
 
-		reg32 = 0x0000000A;
-		ax_ptp_pbus_write(axdev, PTP_LCK_TIMER_PERIOD, 4, &reg32);
-	} else {
-		/* CLK SEL for UTP clk */
-		ax_read_cmd(axdev, AX_PBUS_A32, 0x300C,
-			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32, 0);
-		mask  = 0x7 << 12;
-		value = 2 << 12;
-		reg32 &= ~mask;
-		reg32 |=  value;
-		ret = ax_write_cmd(axdev, AX_PBUS_A32, 0x300C,
-			AX_PBUS_REG_BASE_ADDR_HI, 4, &reg32);
-		if (ret < 0)
-			return ret;
-
-		reg32 = 0x80000000;
-		ax_ptp_pbus_write(axdev, PTP_LCK_TIMER_ADDEND, 4, &reg32);
-
-		reg32 = 0x00000008;
-		ax_ptp_pbus_write(axdev, PTP_LCK_TIMER_PERIOD, 4, &reg32);
-	}
+	reg32 = 0x00000008;
+	ax_ptp_pbus_write(axdev, PTP_LCK_TIMER_PERIOD, 4, &reg32);
 #endif
 
 #ifdef ENABLE_PTP_PPS
@@ -938,23 +907,6 @@ int ax88279a_ptp_init(struct ax_device *axdev)
 		ax_ptp_pbus_write(axdev, PTP_TX_MAC_VAL_CNT, 4, &reg32);
 		reg32 = 0x4B;
 		ax_ptp_pbus_write(axdev, PTP_DMA_CTRL, 4, &reg32);
-		break;
-	case ETHER_LINK_2500:
-		reg32 = 266;
-		ax_ptp_pbus_write(axdev, PTP_LCK_TX_DELAY, 4, &reg32);
-		reg32 = 0x4B;
-		ax_ptp_pbus_write(axdev, PTP_DMA_CTRL, 4, &reg32);
-		reg32 = 0xF;
-		ax_ptp_pbus_write(axdev, PTP_TX_MAC_VAL_CNT, 4, &reg32);
-		reg32 = 0x3FF01;
-		ax_ptp_pbus_write(axdev, PTP_RX_CTRL_0, 4, &reg32);
-		reg32 = 0x3FF31;
-		ax_ptp_pbus_write(axdev, PTP_TX_CTRL_0, 4, &reg32);
-		reg32 = 0;
-		ax_ptp_pbus_write(axdev, PTP_TX_MAC_VAL_CNT, 4, &reg32);
-		/*AX88279A_PTP_2P5G_FRC*/
-		reg32 = 0x10306F;
-		ax_ptp_pbus_write(axdev, PTP_LCK_CTRL, 4, &reg32);
 		break;
 	default:
 		break;
@@ -1254,6 +1206,8 @@ static void ax_tx_check_timestamp(struct ax_device *axdev, struct sk_buff *skb)
 			dev_err(&axdev->intf->dev,
 				"Not found item from PTP queue");
 			dev_kfree_skb_any(skb);
+		} else {
+			axdev->ptp_tx_matches++;
 		}
 		return;
 	}

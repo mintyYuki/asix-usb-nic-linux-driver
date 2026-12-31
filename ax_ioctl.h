@@ -67,19 +67,6 @@
 #define IEEE_10R					6
 #define IEEE_10FF					7
 #define IEEE_10MDI					8
-#define IEEE_2500M1					9
-#define IEEE_2500M2					11
-#define IEEE_2500M3					12
-#define IEEE_2500M4					13
-#define IEEE_2500M5					14
-#define IEEE_2500M6					15
-
-#define IEEE_2500M4_P1				1
-#define IEEE_2500M4_P2				2
-#define IEEE_2500M4_P3				3
-#define IEEE_2500M4_P4				4
-#define IEEE_2500M4_P5				5
-
 #define ERR_FALSH_WRITE_EN			1
 #define ERR_FALSH_WRITE_DIS			2
 #define ERR_FALSH_ERASE_ALL			3

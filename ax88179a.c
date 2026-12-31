@@ -15,11 +15,19 @@
  * this program. If not, see <https://www.gnu.org/licenses/>.
  ******************************************************************************/
 #include "ax_main.h"
+#include <linux/bitops.h>
+#include <linux/net.h>
 #include <linux/unaligned.h>
 #include "ax88179a.h"
 #ifdef ENABLE_PTP_FUNC
 #include "ax_ptp.h"
 #endif
+
+#define ax_netdev_warn_ratelimited(dev, fmt, ...) \
+	do { \
+		if (net_ratelimit()) \
+			netdev_warn(dev, fmt, ##__VA_ARGS__); \
+	} while (0)
 
 static struct _ax_buikin_setting AX88179A_BULKIN_SIZE[] = {
 	{5, 0x01, 0x00, 0x1F, 0x01},	//1G, SS
@@ -31,49 +39,117 @@ static struct _ax_buikin_setting AX88179A_BULKIN_SIZE[] = {
 	{7, 0x00, 0x00,	0x03, 0x3F},	//FS
 };
 
+void ax_stats_record_latency(struct ax_device *axdev,
+			     enum ax_stats_latency_id id, u64 elapsed_ns)
+{
+	struct ax_latency_histogram *hist;
+	unsigned long flags;
+	u64 usecs = DIV_ROUND_UP_ULL(elapsed_ns, NSEC_PER_USEC);
+	u32 bucket = min_t(u32, fls64(usecs), AX_STATS_LATENCY_BUCKETS - 1);
+
+	switch (id) {
+	case AX_STATS_RX_URB_LATENCY:
+		hist = &axdev->rx_urb_latency;
+		break;
+	case AX_STATS_TX_URB_LATENCY:
+		hist = &axdev->tx_urb_latency;
+		break;
+	case AX_STATS_RX_FIXUP_LATENCY:
+		hist = &axdev->rx_fixup_latency;
+		break;
+	case AX_STATS_TX_BATCH_LATENCY:
+		hist = &axdev->tx_batch_latency;
+		break;
+	case AX_STATS_USB_CTRL_LATENCY:
+		hist = &axdev->usb_ctrl_latency;
+		break;
+	default:
+		return;
+	}
+
+	spin_lock_irqsave(&axdev->diag_lock, flags);
+	hist->samples++;
+	hist->total_ns += elapsed_ns;
+	hist->max_ns = max(hist->max_ns, elapsed_ns);
+	hist->buckets[bucket]++;
+	spin_unlock_irqrestore(&axdev->diag_lock, flags);
+}
+
+void ax_stats_record_gro_result(struct ax_device *axdev, int result)
+{
+	axdev->rx_gro_calls++;
+	switch (result) {
+	case GRO_MERGED:
+		axdev->rx_gro_merged++;
+		break;
+	case GRO_MERGED_FREE:
+		axdev->rx_gro_merged_free++;
+		break;
+	case GRO_HELD:
+		axdev->rx_gro_held++;
+		break;
+	case GRO_NORMAL:
+		axdev->rx_gro_normal++;
+		break;
+	case GRO_CONSUMED:
+		axdev->rx_gro_consumed++;
+		break;
+	}
+}
+
 static int ax88179a_set_phy_power(struct ax_device *axdev, bool on, int no_pm);
 
 static int ax88179a_chk_eee(struct ax_device *axdev)
 {
-	struct ethtool_cmd ecmd = { .cmd = ETHTOOL_GSET };
+	int ret;
 
-	mii_ethtool_gset(&axdev->mii, &ecmd);
+	if (axdev->link_info.eth_speed != ETHER_LINK_1000)
+		goto inactive;
 
-	if (ecmd.speed == SPEED_1000) {
+	{
 		int eee_lp, eee_cap, eee_adv;
 		u32 lp, cap, adv;
 
 		eee_cap = ax_mmd_read(axdev->netdev,
 				      MDIO_MMD_PCS, MDIO_PCS_EEE_ABLE);
-		if (eee_cap < 0)
-			goto exit;
+		if (eee_cap < 0) {
+			ret = eee_cap;
+			goto error;
+		}
 		eee_cap &= ~MDIO_EEE_100TX;
 
 		cap = mmd_eee_cap_to_ethtool_sup_t(eee_cap);
 		if (!cap)
-			goto exit;
+			goto inactive;
 
 		eee_lp = ax_mmd_read(axdev->netdev,
 				     MDIO_MMD_AN, MDIO_AN_EEE_LPABLE);
-		if (eee_lp < 0)
-			goto exit;
+		if (eee_lp < 0) {
+			ret = eee_lp;
+			goto error;
+		}
 
 		eee_adv = ax_mmd_read(axdev->netdev,
 				      MDIO_MMD_AN, MDIO_AN_EEE_ADV);
-		if (eee_adv < 0)
-			goto exit;
+		if (eee_adv < 0) {
+			ret = eee_adv;
+			goto error;
+		}
 
 		adv = mmd_eee_adv_to_ethtool_adv_t(eee_adv);
 		lp = mmd_eee_adv_to_ethtool_adv_t(eee_lp);
 		if (!(lp & adv & SUPPORTED_1000baseT_Full))
-			goto exit;
+			goto inactive;
 
 		axdev->eee_active = 1;
 		return true;
 	}
-exit:
+inactive:
 	axdev->eee_active = 0;
 	return false;
+error:
+	axdev->eee_active = 0;
+	return ret;
 }
 
 static int ax88179a_ethtool_get_eee(struct ax_device *axdev,
@@ -110,25 +186,47 @@ static int ax88179a_get_eee(struct net_device *net, struct ethtool_keee *edata)
 	return ax88179a_ethtool_get_eee(axdev, edata);
 }
 
-static void ax88179a_eee_setting(struct ax_device *axdev, bool enable)
+static int ax88179a_eee_setting(struct ax_device *axdev, bool enable)
 {
-	ax_write_cmd(axdev, AX88179_GPHY_CTRL, AX_GPHY_EEE_CTRL,
-		     enable, 0, NULL);
+	return ax_write_cmd(axdev, AX88179_GPHY_CTRL, AX_GPHY_EEE_CTRL,
+			    enable, 0, NULL);
 }
 
 static int ax88179a_set_eee(struct net_device *net, struct ethtool_keee *edata)
 {
 	struct ax_device *axdev = netdev_priv(net);
-	if (*(edata->advertised) & MDIO_EEE_100TX)
-		return -EOPNOTSUPP;
+	__ETHTOOL_DECLARE_LINK_MODE_MASK(current_advertised);
+	u16 eee_adv;
+	int ret;
 
+	ret = ax_read_cmd(axdev, AX88179A_PHY_CLAUSE45, MDIO_MMD_AN,
+			  MDIO_AN_EEE_ADV, 2, &eee_adv, 0);
+	if (ret < 0) {
+		axdev->eee_apply_errors++;
+		return ret;
+	}
+	eee_adv &= ~MDIO_EEE_100TX;
+	linkmode_zero(current_advertised);
+	mii_eee_cap1_mod_linkmode_t(current_advertised, eee_adv);
+	if (!linkmode_equal(edata->advertised, current_advertised)) {
+		netdev_warn(net,
+			    "EEE advertisement changes are unsupported; only EEE enable/disable can be changed\n");
+		return -EOPNOTSUPP;
+	}
+
+	ret = ax88179a_eee_setting(axdev, edata->eee_enabled);
+	if (ret < 0) {
+		axdev->eee_apply_errors++;
+		return ret;
+	}
 	axdev->eee_enabled = edata->eee_enabled;
-	ax88179a_eee_setting(axdev, axdev->eee_enabled);
 	if (!axdev->eee_enabled)
 		axdev->eee_active = 0;
 
-	mii_nway_restart(&axdev->mii);
-	return 0;
+	ret = mii_nway_restart(&axdev->mii);
+	if (ret < 0)
+		axdev->eee_apply_errors++;
+	return ret;
 }
 
 static int ax88179a_get_coalesce(struct net_device *netdev,
@@ -144,75 +242,87 @@ static int ax88179a_get_coalesce(struct net_device *netdev,
 	return 0;
 }
 
-static u16 ax88179a_usec_to_bin_timer(struct ax_device *axdev)
+static u32 ax88179a_coalesce_speed_multiple(struct ax_device *axdev)
 {
-	u16 speed_multiple;
-
 	switch (axdev->link_info.eth_speed) {
 	case ETHER_LINK_10:
-		speed_multiple = 100;
-		break;
+		return 100;
 	case ETHER_LINK_100:
-		speed_multiple = 10;
-		break;
+		return 10;
 	case ETHER_LINK_1000:
 	default:
-		speed_multiple = 1;
-		break;
+		return 1;
 	};
-
-	return (axdev->coalesce * US_TO_NS * speed_multiple) /
-		AX88179A_BIN_TIMER_UINT;
 }
 
-static u32 ax88179a_bin_timer_to_usec(struct ax_device *axdev, u16 timer)
+static u64 ax88179a_usec_to_bin_timer(struct ax_device *axdev, u32 usecs)
 {
-	u16 speed_multiple;
-
-	switch (axdev->link_info.eth_speed) {
-	case ETHER_LINK_10:
-		speed_multiple = 100;
-		break;
-	case ETHER_LINK_100:
-		speed_multiple = 10;
-		break;
-	case ETHER_LINK_1000:
-	default:
-		speed_multiple = 1;
-		break;
-	};
-
-	return (AX88179A_BIN_TIMER_UINT * timer) / (US_TO_NS * speed_multiple);
+	return div64_u64((u64)usecs * US_TO_NS *
+			 ax88179a_coalesce_speed_multiple(axdev),
+			 AX88179A_BIN_TIMER_UINT);
 }
+
 static int ax88179a_set_coalesce(struct net_device *netdev,
 				 struct ethtool_coalesce *coalesce,
 				 struct kernel_ethtool_coalesce *kernel_coal,
 				 struct netlink_ext_ack *extack)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
+	u64 timer_ticks;
 	u16 timer;
-	int ret = 0;
+	u32 usecs = coalesce->rx_coalesce_usecs;
+	int ret;
 
 	ret = usb_autopm_get_interface(axdev->intf);
-	if (ret < 0)
+	if (ret < 0) {
+		axdev->rx_coalesce_apply_errors++;
+		netdev_warn(netdev, "RX coalescing PM acquire failed: %d\n",
+			    ret);
 		return ret;
+	}
 
-	axdev->adaptive_rx = coalesce->use_adaptive_rx_coalesce;
-	if (axdev->adaptive_rx) {
+	if (coalesce->use_adaptive_rx_coalesce) {
+		axdev->adaptive_rx = true;
 		axdev->adaptive_down_cnt = 0;
-		schedule_delayed_work(&axdev->adaptive_rx_work, msecs_to_jiffies(50));
+		mod_delayed_work(system_wq, &axdev->adaptive_rx_work,
+				 msecs_to_jiffies(50));
 	} else {
+		timer_ticks = ax88179a_usec_to_bin_timer(axdev, usecs);
+		if (timer_ticks > 0x7FFF) {
+			u32 max_usecs = div64_u64((u64)0x7FFF *
+				AX88179A_BIN_TIMER_UINT,
+				US_TO_NS * ax88179a_coalesce_speed_multiple(axdev));
+
+			axdev->rx_coalesce_rejected++;
+			netdev_err(netdev,
+				"RX coalescing request %u us exceeds hardware limit %u us\n",
+				usecs, max_usecs);
+			usb_autopm_put_interface(axdev->intf);
+			return -ERANGE;
+		}
+		axdev->adaptive_rx = false;
 		cancel_delayed_work_sync(&axdev->adaptive_rx_work);
-		axdev->coalesce = coalesce->rx_coalesce_usecs;
-		timer = ax88179a_usec_to_bin_timer(axdev);
-		timer &= 0x7FFF;
-		ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
-			     2, 2, &timer);
+		timer = timer_ticks;
+		ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
+				   2, 2, &timer);
+		if (ret < 0) {
+			axdev->rx_coalesce_apply_errors++;
+			mod_delayed_work(system_wq, &axdev->adaptive_rx_work,
+					 msecs_to_jiffies(1000));
+			usb_autopm_put_interface(axdev->intf);
+			return ret;
+		}
+		if (axdev->coalesce != usecs)
+			axdev->rx_coalesce_changes++;
+		axdev->coalesce = usecs;
+		axdev->rx_coalesce_timer_ticks = timer;
+		mod_delayed_work(system_wq, &axdev->adaptive_rx_work,
+				 msecs_to_jiffies(1000));
 	}
 
 	usb_autopm_put_interface(axdev->intf);
 
-	return ret;
+	return 0;
 }
 
 static void ax88179a_adaptive_rx_work(struct work_struct *work)
@@ -220,99 +330,425 @@ static void ax88179a_adaptive_rx_work(struct work_struct *work)
 	struct ax_device *axdev = container_of(work, struct ax_device,
 					       adaptive_rx_work.work);
 	struct net_device *netdev = axdev->netdev;
-	u64 cur_pkts, cur_bytes, dp, db;
-	u64 pps, mbps;
+	u64 cur_pkts, cur_bytes, cur_tx_pkts, cur_tx_bytes, now_ns;
+	u64 dp, db, tx_dp, tx_db, elapsed_ns;
 	u32 target_usecs;
 	u16 timer;
+	u32 applied_usecs;
+	u64 timer_ticks;
+	int ret;
 
-	if (!axdev->adaptive_rx || !netif_running(netdev) ||
-	    !netif_carrier_ok(netdev) || test_bit(AX_UNPLUG, &axdev->flags))
+	if (!netif_running(netdev) || test_bit(AX_UNPLUG, &axdev->flags))
 		return;
 
 	cur_pkts = netdev->stats.rx_packets;
 	cur_bytes = netdev->stats.rx_bytes;
-	dp = cur_pkts - axdev->last_rx_packets;
-	db = cur_bytes - axdev->last_rx_bytes;
+	cur_tx_pkts = netdev->stats.tx_packets;
+	cur_tx_bytes = netdev->stats.tx_bytes;
+	now_ns = ktime_get_ns();
+	elapsed_ns = axdev->last_rate_sample_ns ?
+		now_ns - axdev->last_rate_sample_ns : 0;
+	dp = cur_pkts >= axdev->last_rx_packets ?
+		cur_pkts - axdev->last_rx_packets : 0;
+	db = cur_bytes >= axdev->last_rx_bytes ?
+		cur_bytes - axdev->last_rx_bytes : 0;
+	tx_dp = cur_tx_pkts >= axdev->last_tx_packets ?
+		cur_tx_pkts - axdev->last_tx_packets : 0;
+	tx_db = cur_tx_bytes >= axdev->last_tx_bytes ?
+		cur_tx_bytes - axdev->last_tx_bytes : 0;
 	axdev->last_rx_packets = cur_pkts;
 	axdev->last_rx_bytes = cur_bytes;
+	axdev->last_tx_packets = cur_tx_pkts;
+	axdev->last_tx_bytes = cur_tx_bytes;
+	axdev->last_rate_sample_ns = now_ns;
 
-	pps = dp * 20;
-	mbps = (db * 8 * 20) / 1000000ULL;
+	if (elapsed_ns) {
+		axdev->rx_rate_window_ms = div_u64(elapsed_ns, NSEC_PER_MSEC);
+		axdev->rx_pps_current = div64_u64(dp * NSEC_PER_SEC, elapsed_ns);
+		axdev->rx_mbps_current =
+			div64_u64(db * 8 * 1000, elapsed_ns);
+		axdev->tx_pps_current =
+			div64_u64(tx_dp * NSEC_PER_SEC, elapsed_ns);
+		axdev->tx_mbps_current =
+			div64_u64(tx_db * 8 * 1000, elapsed_ns);
+		axdev->rx_pps_max = max(axdev->rx_pps_max,
+					 axdev->rx_pps_current);
+		axdev->rx_mbps_max = max(axdev->rx_mbps_max,
+					  axdev->rx_mbps_current);
+		axdev->tx_pps_max = max(axdev->tx_pps_max,
+					 axdev->tx_pps_current);
+		axdev->tx_mbps_max = max(axdev->tx_mbps_max,
+					  axdev->tx_mbps_current);
+	}
 
-	if (pps >= 15000 && mbps < 300)
+	if (!axdev->adaptive_rx || !netif_carrier_ok(netdev))
+		goto reschedule;
+
+	axdev->rx_adaptive_samples++;
+
+	if (axdev->rx_pps_current >= 15000 && axdev->rx_mbps_current < 300)
 		target_usecs = 2400;
-	else if (mbps >= 650)
+	else if (axdev->rx_mbps_current >= 650)
 		target_usecs = 800;
-	else if (mbps >= 50)
+	else if (axdev->rx_mbps_current >= 50)
 		target_usecs = 1600;
-	else if (pps >= 5000 || mbps >= 5)
+	else if (axdev->rx_pps_current >= 5000 ||
+		 axdev->rx_mbps_current >= 5)
 		target_usecs = 250;
 	else
 		target_usecs = 0;
 
-	if (target_usecs < axdev->coalesce) {
-		if (++axdev->adaptive_down_cnt < 3)
+	switch (target_usecs) {
+	case 0:
+		axdev->rx_adaptive_target_0_samples++;
+		break;
+	case 250:
+		axdev->rx_adaptive_target_250_samples++;
+		break;
+	case 800:
+		axdev->rx_adaptive_target_800_samples++;
+		break;
+	case 1600:
+		axdev->rx_adaptive_target_1600_samples++;
+		break;
+	case 2400:
+		axdev->rx_adaptive_target_2400_samples++;
+		break;
+	}
+
+	applied_usecs = target_usecs;
+	timer_ticks = ax88179a_usec_to_bin_timer(axdev, target_usecs);
+	if (timer_ticks > 0x7FFF) {
+		timer_ticks = 0x7FFF;
+		applied_usecs = div64_u64((u64)timer_ticks *
+			AX88179A_BIN_TIMER_UINT,
+			US_TO_NS * ax88179a_coalesce_speed_multiple(axdev));
+		axdev->rx_coalesce_timer_saturations++;
+		ax_netdev_warn_ratelimited(netdev,
+			"Adaptive RX coalescing target %u us capped to %u us by the hardware timer\n",
+			target_usecs, applied_usecs);
+	}
+
+	if (applied_usecs < axdev->coalesce) {
+		if (++axdev->adaptive_down_cnt < 3) {
+			axdev->rx_adaptive_holds++;
 			goto reschedule;
+		}
 	}
 	axdev->adaptive_down_cnt = 0;
 
-	if (target_usecs != axdev->coalesce) {
-		axdev->coalesce = target_usecs;
-		timer = ax88179a_usec_to_bin_timer(axdev) & 0x7FFF;
-		if (usb_autopm_get_interface(axdev->intf) == 0) {
-			ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
-				     2, 2, &timer);
-			usb_autopm_put_interface(axdev->intf);
+	if (applied_usecs != axdev->coalesce) {
+		timer = timer_ticks;
+		ret = usb_autopm_get_interface(axdev->intf);
+		if (ret < 0) {
+			axdev->rx_coalesce_apply_errors++;
+			ax_netdev_warn_ratelimited(netdev,
+				"Adaptive RX coalescing PM acquire failed: %d\n",
+				ret);
+			goto reschedule;
 		}
+		ret = ax_write_cmd(axdev, AX_ACCESS_MAC, AX_RX_BULKIN_QTIMR_LOW,
+				   2, 2, &timer);
+		if (ret < 0) {
+			axdev->rx_coalesce_apply_errors++;
+			ax_netdev_warn_ratelimited(netdev,
+				"Adaptive RX coalescing write failed: %d\n", ret);
+			usb_autopm_put_interface(axdev->intf);
+			goto reschedule;
+		}
+		usb_autopm_put_interface(axdev->intf);
+		axdev->rx_coalesce_changes++;
+		axdev->rx_adaptive_changes++;
+		if (applied_usecs > axdev->coalesce)
+			axdev->rx_adaptive_increases++;
+		else
+			axdev->rx_adaptive_decreases++;
+		axdev->coalesce = applied_usecs;
+		axdev->rx_coalesce_timer_ticks = timer;
+	} else {
+		axdev->rx_adaptive_holds++;
 	}
 
 reschedule:
 	if (axdev->adaptive_rx && netif_running(netdev) &&
 	    !test_bit(AX_UNPLUG, &axdev->flags))
 		schedule_delayed_work(&axdev->adaptive_rx_work, msecs_to_jiffies(50));
+	else if (netif_running(netdev) && !test_bit(AX_UNPLUG, &axdev->flags))
+		schedule_delayed_work(&axdev->adaptive_rx_work,
+				      msecs_to_jiffies(1000));
 }
 
+#define AX_STATS_TABLE(X) \
+	X("adaptive_rx_changes", axdev->rx_adaptive_changes) \
+	X("adaptive_rx_decreases", axdev->rx_adaptive_decreases) \
+	X("adaptive_rx_enabled", axdev->adaptive_rx) \
+	X("adaptive_rx_holds", axdev->rx_adaptive_holds) \
+	X("adaptive_rx_increases", axdev->rx_adaptive_increases) \
+	X("adaptive_rx_samples", axdev->rx_adaptive_samples) \
+	X("adaptive_rx_target_0_samples", axdev->rx_adaptive_target_0_samples) \
+	X("adaptive_rx_target_1600_samples", axdev->rx_adaptive_target_1600_samples) \
+	X("adaptive_rx_target_2400_samples", axdev->rx_adaptive_target_2400_samples) \
+	X("adaptive_rx_target_250_samples", axdev->rx_adaptive_target_250_samples) \
+	X("adaptive_rx_target_800_samples", axdev->rx_adaptive_target_800_samples) \
+	X("bulkin_complete", axdev->bulkin_complete) \
+	X("bulkin_error", axdev->bulkin_error) \
+	X("bulkint_complete", axdev->bulkint_complete) \
+	X("bulkint_error", axdev->bulkint_error) \
+	X("bulkout_complete", axdev->bulkout_complete) \
+	X("bulkout_error", axdev->bulkout_error) \
+	X("eee_active", axdev->eee_active) \
+	X("eee_apply_errors", axdev->eee_apply_errors) \
+	X("eee_enabled", axdev->eee_enabled) \
+	X("eee_status_errors", axdev->eee_status_errors) \
+	X("flow_control_rx_enabled", netif_carrier_ok(netdev) && (axdev->medium_mode & AX_MEDIUM_RXFLOW_CTRLEN)) \
+	X("flow_control_tx_enabled", netif_carrier_ok(netdev) && (axdev->medium_mode & AX_MEDIUM_TXFLOW_CTRLEN)) \
+	X("int_aggressive_apply_count", axdev->int_aggressive_apply_count) \
+	X("int_aggressive_apply_errors", axdev->int_aggressive_apply_errors) \
+	X("intr_link_down_events", axdev->intr_link_down_events) \
+	X("intr_link_up_events", axdev->intr_link_up_events) \
+	X("intr_urb_error_canceled", axdev->intr_urb_error_canceled) \
+	X("intr_urb_error_other", axdev->intr_urb_error_other) \
+	X("intr_urb_error_overflow", axdev->intr_urb_error_overflow) \
+	X("intr_urb_error_protocol", axdev->intr_urb_error_protocol) \
+	X("intr_urb_error_shutdown", axdev->intr_urb_error_shutdown) \
+	X("intr_urb_resubmit_errors", axdev->intr_urb_resubmit_errors) \
+	X("link_down_events", axdev->link_down_events) \
+	X("link_duplex_full", netif_carrier_ok(netdev) && axdev->link_info.full_duplex) \
+	X("link_reset_errors", axdev->link_reset_errors) \
+	X("link_speed_mbps", link_speed_mbps) \
+	X("link_up_events", axdev->link_up_events) \
+	X("link_up_since_ns", axdev->link_up_since_ns ? ktime_get_ns() - axdev->link_up_since_ns : 0) \
+	X("link_up_total_ns", axdev->link_up_total_ns) \
+	X("ptp_available", ax_stats_ptp_available(axdev)) \
+	X("ptp_rx_timestamps", axdev->ptp_rx_timestamps) \
+	X("ptp_tx_clone_failures", axdev->ptp_tx_clone_failures) \
+	X("ptp_tx_matches", axdev->ptp_tx_matches) \
+	X("ptp_tx_requests", axdev->ptp_tx_requests) \
+	X("runtime_pm_control_errors", axdev->runtime_pm_control_errors) \
+	X("runtime_pm_resume_count", axdev->runtime_pm_resume_count) \
+	X("runtime_pm_rx_idle_timeouts", axdev->runtime_pm_rx_idle_timeouts) \
+	X("runtime_pm_suspend_count", axdev->runtime_pm_suspend_count) \
+	X("runtime_pm_tx_idle_timeouts", axdev->runtime_pm_tx_idle_timeouts) \
+	X("rx_bad_footer_short", axdev->rx_bad_footer_short) \
+	X("rx_bad_header_count_zero", axdev->rx_bad_header_count_zero) \
+	X("rx_bad_header_offset_misaligned", axdev->rx_bad_header_offset_misaligned) \
+	X("rx_bad_header_offset_oob", axdev->rx_bad_header_offset_oob) \
+	X("rx_bad_header_table_overrun", axdev->rx_bad_header_table_overrun) \
+	X("rx_bad_packet_header_oob", axdev->rx_bad_packet_header_oob) \
+	X("rx_bad_packet_len_overrun", axdev->rx_bad_packet_len_overrun) \
+	X("rx_bad_packet_len_short", axdev->rx_bad_packet_len_short) \
+	X("rx_bad_ptp_timestamp_oob", axdev->rx_bad_ptp_timestamp_oob) \
+	X("rx_bytes", net_stats->rx_bytes) \
+	X("rx_checksum_errors", axdev->rx_checksum_errors) \
+	X("rx_checksum_offload", !!(netdev->features & NETIF_F_RXCSUM)) \
+	X("rx_checksum_offload_changes", axdev->rx_checksum_offload_changes) \
+	X("rx_coalesce_apply_errors", axdev->rx_coalesce_apply_errors) \
+	X("rx_coalesce_changes", axdev->rx_coalesce_changes) \
+	X("rx_coalesce_rejected", axdev->rx_coalesce_rejected) \
+	X("rx_coalesce_timer_saturations", axdev->rx_coalesce_timer_saturations) \
+	X("rx_coalesce_timer_ticks", axdev->rx_coalesce_timer_ticks) \
+	X("rx_coalesce_usecs", axdev->coalesce) \
+	X("rx_copy_bytes", axdev->rx_copy_bytes) \
+	X("rx_copy_pkts", axdev->rx_copy_pkts) \
+	X("rx_crc_errors", net_stats->rx_crc_errors) \
+	X("rx_csum_ce_flags", axdev->rx_csum_ce_flags) \
+	X("rx_csum_hw_verified", axdev->rx_csum_hw_verified) \
+	X("rx_csum_l3_errors", axdev->rx_csum_l3_errors) \
+	X("rx_csum_l4_errors", axdev->rx_csum_l4_errors) \
+	X("rx_csum_offload_disabled", axdev->rx_csum_offload_disabled) \
+	X("rx_csum_sw_fallback", axdev->rx_csum_sw_fallback) \
+	X("rx_csum_unsupported_l4", axdev->rx_csum_unsupported_l4) \
+	X("rx_dropped", net_stats->rx_dropped) \
+	X("rx_fixup_ns_avg", ax_stats_latency_avg(&rx_fixup_hist)) \
+	X("rx_fixup_ns_max", rx_fixup_hist.max_ns) \
+	X("rx_fixup_ns_p50", ax_stats_latency_percentile(&rx_fixup_hist, 50)) \
+	X("rx_fixup_ns_p95", ax_stats_latency_percentile(&rx_fixup_hist, 95)) \
+	X("rx_fixup_ns_p99", ax_stats_latency_percentile(&rx_fixup_hist, 99)) \
+	X("rx_fixup_ns_samples", rx_fixup_hist.samples) \
+	X("rx_gro_calls", axdev->rx_gro_calls) \
+	X("rx_gro_consumed", axdev->rx_gro_consumed) \
+	X("rx_gro_held", axdev->rx_gro_held) \
+	X("rx_gro_merged", axdev->rx_gro_merged) \
+	X("rx_gro_merged_free", axdev->rx_gro_merged_free) \
+	X("rx_gro_normal", axdev->rx_gro_normal) \
+	X("rx_hw_drop_drops", axdev->rx_hw_drop_drops) \
+	X("rx_hw_drop_flags", axdev->rx_hw_drop_flags) \
+	X("rx_hw_drop_passed", axdev->rx_hw_drop_passed) \
+	X("rx_ipalign_bytes", axdev->rx_ipalign_bytes) \
+	X("rx_length_errors", net_stats->rx_length_errors) \
+	X("rx_max_batch_pkts", axdev->rx_max_batch_pkts) \
+	X("rx_max_frame_bytes", axdev->rx_max_frame_bytes) \
+	X("rx_mbps_current", axdev->rx_mbps_current) \
+	X("rx_mbps_max", axdev->rx_mbps_max) \
+	X("rx_napi_polls", axdev->rx_napi_polls) \
+	X("rx_packets", net_stats->rx_packets) \
+	X("rx_page_allocs", axdev->rx_page_allocs) \
+	X("rx_page_fallbacks", axdev->rx_page_fallbacks) \
+	X("rx_page_recycles", axdev->rx_page_recycles) \
+	X("rx_pps_current", axdev->rx_pps_current) \
+	X("rx_pps_max", axdev->rx_pps_max) \
+	X("rx_queue_max_depth", axdev->rx_queue_max_depth) \
+	X("rx_queue_overflow_bytes", axdev->rx_queue_overflow_bytes) \
+	X("rx_queue_overflow_packets", axdev->rx_queue_overflow_packets) \
+	X("rx_rate_window_ms", axdev->rx_rate_window_ms) \
+	X("rx_runt_frames", axdev->rx_runt_frames) \
+	X("rx_skb_alloc_failures", axdev->rx_skb_alloc_failures) \
+	X("rx_stride_pad_bytes", axdev->rx_stride_pad_bytes) \
+	X("rx_urb_bytes", axdev->rx_urb_bytes) \
+	X("rx_urb_error_canceled", axdev->rx_urb_error_canceled) \
+	X("rx_urb_error_other", axdev->rx_urb_error_other) \
+	X("rx_urb_error_overflow", axdev->rx_urb_error_overflow) \
+	X("rx_urb_error_protocol", axdev->rx_urb_error_protocol) \
+	X("rx_urb_error_shutdown", axdev->rx_urb_error_shutdown) \
+	X("rx_urb_error_timeout", axdev->rx_urb_error_timeout) \
+	X("rx_urb_max_actual_bytes", axdev->rx_urb_max_actual_bytes) \
+	X("rx_urb_ns_avg", ax_stats_latency_avg(&rx_urb_hist)) \
+	X("rx_urb_ns_max", rx_urb_hist.max_ns) \
+	X("rx_urb_ns_p50", ax_stats_latency_percentile(&rx_urb_hist, 50)) \
+	X("rx_urb_ns_p95", ax_stats_latency_percentile(&rx_urb_hist, 95)) \
+	X("rx_urb_ns_p99", ax_stats_latency_percentile(&rx_urb_hist, 99)) \
+	X("rx_urb_ns_samples", rx_urb_hist.samples) \
+	X("rx_urb_short_bytes", axdev->rx_urb_short_bytes) \
+	X("rx_urb_short_completions", axdev->rx_urb_short_completions) \
+	X("rx_urb_size", axdev->driver_info->buf_rx_size) \
+	X("rx_urb_submit_errors", axdev->rx_urb_submit_errors) \
+	X("rx_urb_submits", axdev->rx_urb_submits) \
+	X("rx_urb_zero_length_completions", axdev->rx_urb_zero_length_completions) \
+	X("rx_zc_bytes", axdev->rx_zc_bytes) \
+	X("rx_zc_eligible_packets", axdev->rx_zc_eligible_packets) \
+	X("rx_zc_fallback_blocked", axdev->rx_zc_fallback_blocked) \
+	X("rx_zc_fallback_no_page", axdev->rx_zc_fallback_no_page) \
+	X("rx_zc_fallback_small", axdev->rx_zc_fallback_small) \
+	X("rx_zc_frags", axdev->rx_zc_frags) \
+	X("rx_zc_used_packets", axdev->rx_zc_used_packets) \
+	X("tx_batch_empty_dequeues", axdev->tx_batch_empty_dequeues) \
+	X("tx_batch_no_room_requeues", axdev->tx_batch_no_room_requeues) \
+	X("tx_batch_ns_avg", ax_stats_latency_avg(&tx_batch_hist)) \
+	X("tx_batch_ns_max", tx_batch_hist.max_ns) \
+	X("tx_batch_ns_p50", ax_stats_latency_percentile(&tx_batch_hist, 50)) \
+	X("tx_batch_ns_p95", ax_stats_latency_percentile(&tx_batch_hist, 95)) \
+	X("tx_batch_ns_p99", ax_stats_latency_percentile(&tx_batch_hist, 99)) \
+	X("tx_batch_ns_samples", tx_batch_hist.samples) \
+	X("tx_bytes", net_stats->tx_bytes) \
+	X("tx_checksum_offload", !!(netdev->features & NETIF_F_HW_CSUM)) \
+	X("tx_checksum_offload_changes", axdev->tx_checksum_offload_changes) \
+	X("tx_checksum_partial_requests", axdev->tx_checksum_partial_requests) \
+	X("tx_copy_bit_failures", axdev->tx_copy_bit_failures) \
+	X("tx_dropped", net_stats->tx_dropped) \
+	X("tx_empty_batches", axdev->tx_empty_batches) \
+	X("tx_gso_enabled", !!(netdev->features & (NETIF_F_TSO | NETIF_F_TSO6))) \
+	X("tx_gso_max_len", axdev->tx_gso_max_len) \
+	X("tx_gso_pkts", axdev->tx_gso_pkts) \
+	X("tx_gso_segments", axdev->tx_gso_segments) \
+	X("tx_inflight", total_tx_inflight) \
+	X("tx_linear_copy_bytes", axdev->tx_linear_copy_bytes) \
+	X("tx_max_batch_bytes", axdev->tx_max_batch_bytes) \
+	X("tx_max_batch_pkts", axdev->tx_max_batch_pkts) \
+	X("tx_mbps_current", axdev->tx_mbps_current) \
+	X("tx_mbps_max", axdev->tx_mbps_max) \
+	X("tx_multi_skb_batches", axdev->tx_multi_skb_batches) \
+	X("tx_napi_empty_polls", axdev->tx_napi_empty_polls) \
+	X("tx_napi_polls", axdev->tx_napi_polls) \
+	X("tx_no_free_desc_stalls", axdev->tx_no_free_desc_stalls) \
+	X("tx_non_gso_pkts", axdev->tx_non_gso_pkts) \
+	X("tx_pps_current", axdev->tx_pps_current) \
+	X("tx_pps_max", axdev->tx_pps_max) \
+	X("tx_queue_0_depth", tx_queue_depths[0]) \
+	X("tx_queue_0_inflight", tx_inflight[0]) \
+	X("tx_queue_1_depth", tx_queue_depths[1]) \
+	X("tx_queue_1_inflight", tx_inflight[1]) \
+	X("tx_queue_2_depth", tx_queue_depths[2]) \
+	X("tx_queue_2_inflight", tx_inflight[2]) \
+	X("tx_queue_3_depth", tx_queue_depths[3]) \
+	X("tx_queue_3_inflight", tx_inflight[3]) \
+	X("tx_queue_depth", total_tx_queue_depth) \
+	X("tx_queue_max_depth", axdev->tx_queue_max_depth) \
+	X("tx_queue_stops", axdev->tx_queue_stops) \
+	X("tx_sg_accepted_packets", axdev->tx_sg_accepted_packets) \
+	X("tx_sg_bus_supported", axdev->udev->bus && axdev->udev->bus->sg_tablesize > 0) \
+	X("tx_sg_candidate_packets", axdev->tx_sg_candidate_packets) \
+	X("tx_sg_entries_max", axdev->tx_sg_entries_max) \
+	X("tx_sg_frags", axdev->tx_sg_frags) \
+	X("tx_sg_limit_entries", axdev->udev->bus ? min_t(unsigned int, ARRAY_SIZE(axdev->tx_list[0][0].sg), axdev->udev->bus->sg_tablesize) : 0) \
+	X("tx_sg_limit_fallbacks", axdev->tx_sg_limit_fallbacks) \
+	X("tx_sg_linear_fallbacks", axdev->tx_sg_linear_fallbacks) \
+	X("tx_sg_nested_fraglist_fallbacks", axdev->tx_sg_nested_fraglist_fallbacks) \
+	X("tx_sg_no_bus_fallbacks", axdev->tx_sg_no_bus_fallbacks) \
+	X("tx_sg_urbs", axdev->tx_sg_urbs) \
+	X("tx_single_skb_batches", axdev->tx_single_skb_batches) \
+	X("tx_skb_data_unaligned", axdev->tx_skb_data_unaligned) \
+	X("tx_urb_bytes", axdev->tx_urb_bytes) \
+	X("tx_urb_comp_count", axdev->tx_urb_comp_count) \
+	X("tx_urb_comp_ns_avg", axdev->tx_urb_comp_count ? (axdev->tx_urb_comp_ns_sum / axdev->tx_urb_comp_count) : 0) \
+	X("tx_urb_error_canceled", axdev->tx_urb_error_canceled) \
+	X("tx_urb_error_other", axdev->tx_urb_error_other) \
+	X("tx_urb_error_overflow", axdev->tx_urb_error_overflow) \
+	X("tx_urb_error_protocol", axdev->tx_urb_error_protocol) \
+	X("tx_urb_error_shutdown", axdev->tx_urb_error_shutdown) \
+	X("tx_urb_error_timeout", axdev->tx_urb_error_timeout) \
+	X("tx_urb_ns_max", tx_urb_hist.max_ns) \
+	X("tx_urb_ns_p50", ax_stats_latency_percentile(&tx_urb_hist, 50)) \
+	X("tx_urb_ns_p95", ax_stats_latency_percentile(&tx_urb_hist, 95)) \
+	X("tx_urb_ns_p99", ax_stats_latency_percentile(&tx_urb_hist, 99)) \
+	X("tx_urb_submit_errors", axdev->tx_urb_submit_errors) \
+	X("tx_urb_submits", axdev->tx_urb_submits) \
+	X("tx_xmit_busy_returns", axdev->tx_xmit_busy_returns) \
+	X("tx_xmit_calls", axdev->tx_xmit_calls) \
+	X("tx_xmit_more_hints", axdev->tx_xmit_more_hints) \
+	X("usb_ctrl_async_alloc_errors", axdev->usb_ctrl_async_alloc_errors) \
+	X("usb_ctrl_async_submit_errors", axdev->usb_ctrl_async_submit_errors) \
+	X("usb_ctrl_errors", axdev->usb_ctrl_errors) \
+	X("usb_ctrl_in_bytes", axdev->usb_ctrl_in_bytes) \
+	X("usb_ctrl_in_requests", axdev->usb_ctrl_in_requests) \
+	X("usb_ctrl_ns_avg", ax_stats_latency_avg(&usb_ctrl_hist)) \
+	X("usb_ctrl_ns_max", usb_ctrl_hist.max_ns) \
+	X("usb_ctrl_ns_p50", ax_stats_latency_percentile(&usb_ctrl_hist, 50)) \
+	X("usb_ctrl_ns_p95", ax_stats_latency_percentile(&usb_ctrl_hist, 95)) \
+	X("usb_ctrl_ns_p99", ax_stats_latency_percentile(&usb_ctrl_hist, 99)) \
+	X("usb_ctrl_ns_samples", usb_ctrl_hist.samples) \
+	X("usb_ctrl_out_bytes", axdev->usb_ctrl_out_bytes) \
+	X("usb_ctrl_out_requests", axdev->usb_ctrl_out_requests) \
+	X("vlan_rx_offload", !!(netdev->features & NETIF_F_HW_VLAN_CTAG_RX)) \
+	X("vlan_tx_offload", !!(netdev->features & NETIF_F_HW_VLAN_CTAG_TX))
+
+#define AX_STATS_NAME(name, value) name,
 static const char ax88179a_gstrings[][ETH_GSTRING_LEN] = {
-	"tx_packets",
-	"rx_packets",
-	"tx_bytes",
-	"rx_bytes",
-	"tx_dropped",
-	"rx_length_errors",
-	"rx_crc_errors",
-	"rx_dropped",
-	"bulkin_complete",
-	"bulkin_error",
-	"bulkout_complete",
-	"bulkout_error",
-	"bulkint_complete",
-	"bulkint_error",
-	"tx_queue_stops",
-	"tx_xmit_calls",
-	"tx_xmit_more_hints",
-	"tx_gso_pkts",
-	"tx_non_gso_pkts",
-	"tx_gso_max_len",
-	"tx_urb_submits",
-	"tx_urb_bytes",
-	"tx_napi_polls",
-	"tx_napi_empty_polls",
-	"tx_max_batch_pkts",
-	"tx_max_batch_bytes",
-	"rx_napi_polls",
-	"rx_max_batch_pkts",
-	"tx_single_skb_batches",
-	"tx_multi_skb_batches",
-	"tx_sg_urbs",
-	"tx_sg_frags",
-	"tx_sg_linear_fallbacks",
-	"tx_urb_comp_ns_avg",
-	"rx_zc_frags",
-	"rx_copy_pkts",
-	"rx_page_recycles",
-	"rx_page_allocs",
-	"rx_page_fallbacks",
+	AX_STATS_TABLE(AX_STATS_NAME)
 };
+#undef AX_STATS_NAME
+
+static u64 ax_stats_latency_avg(const struct ax_latency_histogram *hist)
+{
+	return hist->samples ? div64_u64(hist->total_ns, hist->samples) : 0;
+}
+
+static u64 ax_stats_latency_percentile(const struct ax_latency_histogram *hist,
+				       unsigned int percentile)
+{
+	u64 target, cumulative = 0;
+	unsigned int i;
+
+	if (!hist->samples)
+		return 0;
+
+	target = DIV_ROUND_UP_ULL(hist->samples * percentile, 100);
+	for (i = 0; i < AX_STATS_LATENCY_BUCKETS; i++) {
+		cumulative += hist->buckets[i];
+		if (cumulative >= target)
+			return (1ULL << i) * NSEC_PER_USEC;
+	}
+
+	return (1ULL << (AX_STATS_LATENCY_BUCKETS - 1)) * NSEC_PER_USEC;
+}
+
+static u64 ax_stats_ptp_available(struct ax_device *axdev)
+{
+#ifdef ENABLE_PTP_FUNC
+	return !!axdev->ptp_cfg;
+#else
+	return 0;
+#endif
+}
 
 int ax88179a_get_sset_count(struct net_device *netdev, int sset)
 {
@@ -340,48 +776,53 @@ void ax88179a_get_ethtool_stats(struct net_device *netdev,
 {
 	struct net_device_stats *net_stats = ax_get_stats(netdev);
 	struct ax_device *axdev = netdev_priv(netdev);
-	u64 *temp = data;
+	u64 tx_inflight[AX_TX_MAX_QUEUE_SIZE] = { 0 };
+	u64 tx_queue_depths[AX_TX_MAX_QUEUE_SIZE] = { 0 };
+	u64 total_tx_inflight = 0, total_tx_queue_depth = 0;
+	u32 link_speed_mbps = 0;
+	struct ax_latency_histogram rx_urb_hist, tx_urb_hist;
+	struct ax_latency_histogram rx_fixup_hist, tx_batch_hist;
+	struct ax_latency_histogram usb_ctrl_hist;
+	unsigned long flags;
+	int i;
 
-	*temp++ = net_stats->tx_packets;
-	*temp++ = net_stats->rx_packets;
-	*temp++ = net_stats->tx_bytes;
-	*temp++ = net_stats->rx_bytes;
-	*temp++ = net_stats->tx_dropped;
-	*temp++ = net_stats->rx_length_errors;
-	*temp++ = net_stats->rx_crc_errors;
-	*temp++ = net_stats->rx_dropped;
-	*temp++ = axdev->bulkin_complete;
-	*temp++ = axdev->bulkin_error;
-	*temp++ = axdev->bulkout_complete;
-	*temp++ = axdev->bulkout_error;
-	*temp++ = axdev->bulkint_complete;
-	*temp++ = axdev->bulkint_error;
-	*temp++ = axdev->tx_queue_stops;
-	*temp++ = axdev->tx_xmit_calls;
-	*temp++ = axdev->tx_xmit_more_hints;
-	*temp++ = axdev->tx_gso_pkts;
-	*temp++ = axdev->tx_non_gso_pkts;
-	*temp++ = axdev->tx_gso_max_len;
-	*temp++ = axdev->tx_urb_submits;
-	*temp++ = axdev->tx_urb_bytes;
-	*temp++ = axdev->tx_napi_polls;
-	*temp++ = axdev->tx_napi_empty_polls;
-	*temp++ = axdev->tx_max_batch_pkts;
-	*temp++ = axdev->tx_max_batch_bytes;
-	*temp++ = axdev->rx_napi_polls;
-	*temp++ = axdev->rx_max_batch_pkts;
-	*temp++ = axdev->tx_single_skb_batches;
-	*temp++ = axdev->tx_multi_skb_batches;
-	*temp++ = axdev->tx_sg_urbs;
-	*temp++ = axdev->tx_sg_frags;
-	*temp++ = axdev->tx_sg_linear_fallbacks;
-	*temp++ = axdev->bulkout_complete ? (axdev->tx_urb_comp_ns_sum / axdev->bulkout_complete) : 0;
-	*temp++ = axdev->rx_zc_frags;
-	*temp++ = axdev->rx_copy_pkts;
-	*temp++ = axdev->rx_page_recycles;
-	*temp++ = axdev->rx_page_allocs;
-	*temp++ = axdev->rx_page_fallbacks;
+	for (i = 0; i < axdev->tx_queue_num; i++) {
+		tx_inflight[i] = atomic_read(&axdev->tx_inflight[i]);
+		tx_queue_depths[i] = skb_queue_len(&axdev->tx_queue[i]);
+		total_tx_inflight += tx_inflight[i];
+		total_tx_queue_depth += tx_queue_depths[i];
+	}
+
+	if (netif_carrier_ok(netdev)) {
+		switch (axdev->link_info.eth_speed) {
+		case ETHER_LINK_10:
+			link_speed_mbps = 10;
+			break;
+		case ETHER_LINK_100:
+			link_speed_mbps = 100;
+			break;
+		case ETHER_LINK_1000:
+			link_speed_mbps = 1000;
+			break;
+		default:
+			break;
+		}
+	}
+
+	spin_lock_irqsave(&axdev->diag_lock, flags);
+	rx_urb_hist = axdev->rx_urb_latency;
+	tx_urb_hist = axdev->tx_urb_latency;
+	rx_fixup_hist = axdev->rx_fixup_latency;
+	tx_batch_hist = axdev->tx_batch_latency;
+	usb_ctrl_hist = axdev->usb_ctrl_latency;
+	spin_unlock_irqrestore(&axdev->diag_lock, flags);
+
+#define AX_STATS_VALUE(name, value) *data++ = (value);
+	AX_STATS_TABLE(AX_STATS_VALUE)
+#undef AX_STATS_VALUE
 }
+
+#undef AX_STATS_TABLE
 
 
 
@@ -816,9 +1257,7 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 	DEBUG_PRINTK("Type: %d", info->ieee.type);
 	DEBUG_PRINTK("Subtype: %d", info->ieee.subtype);
 
-	if ((info->ieee.speed == 1000 && axdev->chip_pin == CHIP_32PIN) ||
-		(info->ieee.speed == 2500 && axdev->chip_version < AX_VERSION_AX88279)
-		) {
+	if (info->ieee.speed == 1000 && axdev->chip_pin == CHIP_32PIN) {
 		netdev_err(axdev->netdev, "Invalid Chip pin");
 		info->ieee.status = -ERR_IEEE_INVALID_CHIP;
 		return -EINVAL;
@@ -836,18 +1275,6 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 		msleep(500);
 
 		switch (info->ieee.speed) {
-		case 2500:
-			AX_MDIO_WRITE(0x31, 0x0004);
-			AX_MDIO_WRITE(0x16, 0x0000);
-			AX_MDIO_WRITE(0x17, 0x0001);
-			AX_MDIO_WRITE(0x18, 0x0204);
-			AX_MDIO_WRITE(0x19, 0x0000);
-			AX_MDIO_WRITE(0x20, 0x0001);
-			ax_mmd_write(axdev->netdev, 0x1E, 0x800C, 0x0008);
-			ax_mmd_write(axdev->netdev, 0x1E, 0x800D, 0x0000);
-			ax_mmd_write(axdev->netdev, 0x1E, 0x800E, 0x1100);
-			ax_mmd_write(axdev->netdev, 0x1E, 0x800F, 0x0001);
-			break;
 		case 1000:
 		case 100:
 			break;
@@ -914,8 +1341,12 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 			AX_MDIO_WRITE(0x00, 0x0800);
 			AX_MDIO_WRITE(0x1F, 0x0001);
 			AX_MDIO_WRITE(0x1D, 0xF842);
-			ax_mmd_write(axdev->netdev, 0x1E, 0x01A3, 0x2);
-			ax_mmd_write(axdev->netdev, 0x1E, 0x01A4, 0x110e);
+			ret = ax_mmd_write(axdev->netdev, 0x1E, 0x01A3, 0x2);
+			if (ret < 0)
+				return ret;
+			ret = ax_mmd_write(axdev->netdev, 0x1E, 0x01A4, 0x110e);
+			if (ret < 0)
+				return ret;
 			AX_MDIO_WRITE(0x1F, 0x0000);
 			AX_MDIO_WRITE(0x00, 0x0100);
 			break;
@@ -940,7 +1371,9 @@ int ax88179a_ieee_test(struct ax_device *axdev, struct _ax_ioctl_command *info)
 			AX_MDIO_WRITE(0x00, 0x0800);
 			AX_MDIO_WRITE(0x1F, 0x0001);
 			AX_MDIO_WRITE(0x1D, 0xF840);
-			ax_mmd_write(axdev->netdev, 0x1E, 0x01A3, 0x0000);
+			ret = ax_mmd_write(axdev->netdev, 0x1E, 0x01A3, 0x0000);
+			if (ret < 0)
+				return ret;
 			AX_MDIO_WRITE(0x1F, 0x0000);
 			AX_MDIO_WRITE(0x00, 0x0100);
 			break;
@@ -1133,8 +1566,17 @@ static __cold int ax88179a_set_phy_power(struct ax_device *axdev, bool on, int n
 
 #ifdef ENABLE_INT_AGGRESSIVE
 	if (on) {
-		u16 reg16 = 0;
-		fnw(axdev, 0x32, 0x3, 0, 0, &reg16);
+		ret = fnw(axdev, 0x32, 0x0003, 0, 0, NULL);
+		if (ret < 0) {
+			axdev->int_aggressive_apply_errors++;
+			ax_netdev_warn_ratelimited(axdev->netdev,
+				"INT_AGGRESSIVE vendor request 0x32 failed: %d\n",
+				ret);
+		} else {
+			axdev->int_aggressive_apply_count++;
+			netdev_info(axdev->netdev,
+				"INT_AGGRESSIVE issued vendor request 0x32 (value=0x0003, index=0, length=0); hardware effect is undocumented\n");
+		}
 	}
 #endif
 	return 0;
@@ -1346,8 +1788,6 @@ __cold void ax88179a_set_multicast(struct net_device *netdev)
 
 	axdev->rxctl = (AX_RX_CTL_START | AX_RX_CTL_AB
 				   | ((axdev->ipalign) ? (AX_RX_CTL_IPE) : 0));
-	if (axdev->chip_version >= AX_VERSION_AX88279)
-		axdev->rxctl |= AX_RX_CTL_DROPCRCERR;
 
 	if (netdev->flags & IFF_PROMISC) {
 		axdev->rxctl |= AX_RX_CTL_PRO;
@@ -1423,7 +1863,7 @@ static __cold int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	reg8 = 	AX_TXCOE_IP 	|
 			AX_TXCOE_TCP 	|
 			AX_TXCOE_UDP 	|
-		AX_TXCOE_TCPV6 	|
+			AX_TXCOE_TCPV6 	|
 			AX_TXCOE_UDPV6;
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
@@ -1432,11 +1872,11 @@ static __cold int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	reg8 = 	AX_RXCOE_IP 	|
 			AX_RXCOE_TCP	|
 			AX_RXCOE_UDP 	|
-		AX_RXCOE_ICMP	|
-		AX_RXCOE_IGMP	|
-		AX_RXCOE_TCPV6 	|
+			AX_RXCOE_ICMP	|
+			AX_RXCOE_IGMP	|
+			AX_RXCOE_TCPV6 	|
 			AX_RXCOE_UDPV6	|
-		AX_RXCOE_ICMPV6;
+			AX_RXCOE_ICMPV6;
 	ret = fnw(axdev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
 	if (ret < 0)
 		return ret;
@@ -1571,7 +2011,7 @@ static __cold int ax88179a_hw_init(struct ax_device *axdev, int no_pm)
 	return ret;
 }
 
-static int ax88179a_get_ether_link(struct ax_device *axdev)
+static __cold int ax88179a_get_ether_link(struct ax_device *axdev)
 {
 	struct ax_link_info *link_info = &axdev->link_info;
 	struct ethtool_link_ksettings cmd;
@@ -1594,7 +2034,7 @@ static int ax88179a_get_ether_link(struct ax_device *axdev)
 	return 0;
 }
 
-static int ax88179a_set_bulkin_setting(struct ax_device *axdev)
+static __cold int ax88179a_set_bulkin_setting(struct ax_device *axdev)
 {
 	struct ax_link_info *link_info = &axdev->link_info;
 	struct _ax_buikin_setting *bulkin_data = NULL;
@@ -1634,10 +2074,12 @@ static int ax88179a_set_bulkin_setting(struct ax_device *axdev)
 	bulkin_data = AX88179A_BULKIN_SIZE;
 
 	{
-		u16 timer = ax88179a_usec_to_bin_timer(axdev) & 0x7FFF;
+		u16 timer = ax88179a_usec_to_bin_timer(axdev,
+						       axdev->coalesce);
 
 		bulkin_data[index].timer_l = timer & 0xFF;
 		bulkin_data[index].timer_h = (timer >> 8) & 0xFF;
+		axdev->rx_coalesce_timer_ticks = timer;
 	}
 	ax_check_rx_biq_size(axdev, &bulkin_data[index]);
 
@@ -1646,12 +2088,14 @@ static int ax88179a_set_bulkin_setting(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
-	if (axdev->adaptive_rx) {
-		axdev->last_rx_packets = axdev->netdev->stats.rx_packets;
-		axdev->last_rx_bytes = axdev->netdev->stats.rx_bytes;
-		axdev->adaptive_down_cnt = 0;
-		schedule_delayed_work(&axdev->adaptive_rx_work, msecs_to_jiffies(50));
-	}
+	axdev->last_rx_packets = axdev->netdev->stats.rx_packets;
+	axdev->last_rx_bytes = axdev->netdev->stats.rx_bytes;
+	axdev->last_tx_packets = axdev->netdev->stats.tx_packets;
+	axdev->last_tx_bytes = axdev->netdev->stats.tx_bytes;
+	axdev->last_rate_sample_ns = ktime_get_ns();
+	axdev->adaptive_down_cnt = 0;
+	mod_delayed_work(system_wq, &axdev->adaptive_rx_work,
+			 msecs_to_jiffies(axdev->adaptive_rx ? 50 : 1000));
 
 	return 0;
 }
@@ -1768,6 +2212,7 @@ static __cold int ax88179a_link_setting(struct ax_device *axdev)
 				2, 2, &medium_mode);
 	if (ret < 0)
 		return ret;
+	axdev->medium_mode = medium_mode;
 
 	axdev->rxctl |= AX_RX_CTL_START | AX_RX_CTL_AB
 					| ((axdev->ipalign) ? (AX_RX_CTL_IPE) : 0);
@@ -1798,24 +2243,29 @@ static __cold int ax88179a_link_reset(struct ax_device *axdev)
 	if (ret < 0)
 		return ret;
 
-	ax88179a_chk_eee(axdev);
-	ax88179a_eee_setting(axdev, axdev->eee_enabled);
-
-	netdev_info(netdev, "Link status: speed=%dMbps duplex=%d\n",
-		    axdev->link_info.eth_speed == ETHER_LINK_1000 ? 1000 :
-		    axdev->link_info.eth_speed == ETHER_LINK_100 ? 100 : 10,
-		    axdev->link_info.full_duplex);
+	ret = ax88179a_chk_eee(axdev);
+	if (ret < 0) {
+		axdev->eee_status_errors++;
+		ax_netdev_warn_ratelimited(netdev,
+			"EEE status query failed: %d\n", ret);
+	}
+	ret = ax88179a_eee_setting(axdev, axdev->eee_enabled);
+	if (ret < 0) {
+		axdev->eee_apply_errors++;
+		ax_netdev_warn_ratelimited(netdev,
+			"EEE control write failed: %d\n", ret);
+	}
 
 #ifdef ENABLE_PTP_FUNC
-	if (axdev->driver_info->ptp_init)
-		axdev->driver_info->ptp_init(axdev);
+	if (axdev->driver_info->ptp_init) {
+        axdev->driver_info->ptp_init(axdev);
+	}
 #endif
 
 	return 0;
 }
 
-
-static inline void ax88179a_rx_checksum(struct sk_buff *skb, const struct _179a_rx_pkt_header *hdr)
+static inline __attribute__((__hot__)) void ax88179a_rx_checksum(struct sk_buff *skb, const struct _179a_rx_pkt_header *hdr)
 {
 	if (unlikely(hdr->CE || hdr->L4_err || hdr->L3_err)) {
 		skb->ip_summed = CHECKSUM_NONE;
@@ -1836,41 +2286,6 @@ static inline void ax88179a_rx_checksum(struct sk_buff *skb, const struct _179a_
 	}
 }
 
-static u8 static_DA_SA[] = { 0x00, 0x12, 0x34, 0x56, 0x78, 0x9A,
-			     0x00, 0x55, 0x55, 0x55, 0x55 };
-static void rx_coe_status_append(struct sk_buff *skb, u16 coe_status)
-{
-	if (!memcmp(skb->data, static_DA_SA, 6) ||
-	    !memcmp(&skb->data[6], &static_DA_SA[6], 5)) {
-		struct rx_coe_status coe = { 0 };
-
-		coe.TCOMatch = (coe_status & 0x100) ? 1 : 0;
-		coe.NodeIdMatch = (coe_status & 0x200) ? 1 : 0;
-		coe.VlanPkt = (coe_status & 0x400) ? 1 : 0;
-		coe.RxOk = 1;
-		coe.RESV = 0;
-		coe.BMPkt = (coe_status & 0x8000) ? 1 : 0;
-		coe.L4Err = (coe_status & 0x1) ? 1 : 0;
-		coe.L3Err = (coe_status & 0x2) ? 1 : 0;
-		coe.L4PktType = (coe_status >> 2) & 0x7;
-		coe.L3PktType = (coe_status >> 5) & 0x3;
-		coe.CSErr = (coe_status & 0x80) ? 1 : 0;
-		skb_push(skb, sizeof(coe));
-		memcpy(skb->data, &coe, sizeof(coe));
-	}
-}
-
-// static void ax_rx_coe(struct sk_buff *skb, u8 coe_status)
-// {
-// 	skb->ip_summed = CHECKSUM_NONE;
-
-// 	if (coe_status & 0x01) //COE_ERROR
-// 		return;
-
-// 	if (coe_status & 0x30) //L4_TYPE
-// 		skb->ip_summed = CHECKSUM_UNNECESSARY;
-// }
-
 static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			      int *work_done, int budget)
 {
@@ -1882,14 +2297,15 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	u64 raw_hdr;
 	struct _179a_rx_header rx_header;
 	const u32 actual_length = desc->urb->actual_length;
-	u8 *rx_data;
-	u32 expected_hdr_offset = 0, rx_hdroffset = 0;
+	u8 *rx_data, *buffer_end;
+	u32 expected_hdr_offset, rx_hdroffset, table_bytes;
+	u64 start_ns = ktime_get_ns();
 	u16 pkt_count = 0;
 
 	if (unlikely(actual_length < AX88179A_RX_HEADER_SIZE)) {
-		desc->urb->actual_length = 0;
+		axdev->rx_bad_footer_short++;
 		stats->rx_length_errors++;
-		return;
+		goto out;
 	}
 
 	raw_hdr = get_unaligned_le64(((u8 *)desc->head) + actual_length - AX88179A_RX_HEADER_SIZE);
@@ -1897,56 +2313,114 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 
 	rx_hdroffset = rx_header.hdr_off;
 	pkt_count = rx_header.pkt_cnt;
-	expected_hdr_offset = (actual_length - ((pkt_count + 1) * 8));
-	if (((expected_hdr_offset != rx_hdroffset) &&
-		 ((expected_hdr_offset - rx_hdroffset) % 16) != 0) ||
-	    (rx_hdroffset >= desc->urb->actual_length) ||
-	    (pkt_count == 0)) {
-		desc->urb->actual_length = 0;
+	if (!pkt_count) {
+		axdev->rx_bad_header_count_zero++;
 		stats->rx_length_errors++;
-		return;
+		goto out;
+	}
+
+	table_bytes = ((u32)pkt_count + 1) * sizeof(u64);
+	if (table_bytes > actual_length) {
+		axdev->rx_bad_header_table_overrun++;
+		stats->rx_length_errors++;
+		goto out;
+	}
+	expected_hdr_offset = actual_length - table_bytes;
+	if (rx_hdroffset >= actual_length - AX88179A_RX_HEADER_SIZE) {
+		axdev->rx_bad_header_offset_oob++;
+		stats->rx_length_errors++;
+		goto out;
+	}
+	if (rx_hdroffset != expected_hdr_offset) {
+		u32 offset_delta = (rx_hdroffset > expected_hdr_offset) ?
+			rx_hdroffset - expected_hdr_offset :
+			expected_hdr_offset - rx_hdroffset;
+
+		if (offset_delta % 16) {
+			axdev->rx_bad_header_offset_misaligned++;
+			stats->rx_length_errors++;
+			goto out;
+		}
 	}
 
 	pkt_hdr_ptr = ((u8 *)desc->head) + rx_hdroffset;
-
 	rx_data = desc->head;
+	buffer_end = (u8 *)desc->head + rx_hdroffset;
 	while (pkt_count--) {
 		struct sk_buff *skb;
-		u32 pkt_len = 0;
+		u32 raw_len, align_pad, pkt_len, stride;
+		u32 hdr_offset = pkt_hdr_ptr - (u8 *)desc->head;
+		bool rxall = netdev->features & NETIF_F_RXALL;
 
+		if (hdr_offset > actual_length ||
+		    actual_length - hdr_offset < sizeof(u64)) {
+			axdev->rx_bad_packet_header_oob++;
+			stats->rx_length_errors++;
+			break;
+		}
 		u64 raw_pkt_hdr = get_unaligned_le64(pkt_hdr_ptr);
 		memcpy(&pkt_hdr, &raw_pkt_hdr, sizeof(pkt_hdr));
 
+		raw_len = pkt_hdr.length & 0x7FFF;
+		align_pad = axdev->ipalign ? 2 : 0;
+		if (raw_len <= align_pad) {
+			axdev->rx_bad_packet_len_short++;
+			stats->rx_length_errors++;
+			break;
+		}
+		if (rx_data > buffer_end ||
+		    raw_len > (u32)(buffer_end - rx_data)) {
+			axdev->rx_bad_packet_len_overrun++;
+			stats->rx_length_errors++;
+			break;
+		}
+		pkt_len = raw_len - align_pad;
+		stride = ALIGN(raw_len, 8);
+		if (pkt_len < ETH_ZLEN)
+			axdev->rx_runt_frames++;
+		axdev->rx_max_frame_bytes = max_t(u64, axdev->rx_max_frame_bytes,
+						 pkt_len);
+		axdev->rx_ipalign_bytes += align_pad;
+		axdev->rx_stride_pad_bytes += stride - raw_len;
+
 		if (unlikely(!pkt_hdr.RxOk)) {
 			stats->rx_crc_errors++;
-			if (!(netdev->features & NETIF_F_RXALL))
+			if (!rxall) {
+				stats->rx_dropped++;
 				goto find_next_rx;
+			}
 		}
 
 		if (pkt_hdr.drop) {
-			stats->rx_dropped++;
-			if (!(netdev->features & NETIF_F_RXALL))
+			axdev->rx_hw_drop_flags++;
+			if (!rxall) {
+				axdev->rx_hw_drop_drops++;
+				stats->rx_dropped++;
 				goto find_next_rx;
-		}
-
-		{
-			u32 raw_len = (u32)(pkt_hdr.length & 0x7FFF);
-			u32 align_pad = (axdev->ipalign) ? 2 : 0;
-			if (raw_len <= align_pad ||
-			    (rx_data + raw_len) > ((u8 *)desc->head + rx_hdroffset)) {
-				stats->rx_length_errors++;
-				break;
 			}
-			pkt_len = raw_len - align_pad;
+			axdev->rx_hw_drop_passed++;
 		}
 
 		{
 			const u8 *pkt_ptr = rx_data + ((axdev->ipalign) ? 2 : 0);
-			bool do_zc = desc->page && !desc->zc_blocked && (pkt_len > 256);
-			u32 alloc_len = do_zc ? 128 : pkt_len;
+			bool do_zc = false;
+			u32 alloc_len;
 
+			if (pkt_len > 256) {
+				axdev->rx_zc_eligible_packets++;
+				if (!desc->page)
+					axdev->rx_zc_fallback_no_page++;
+				else if (desc->zc_blocked)
+					axdev->rx_zc_fallback_blocked++;
+				else
+					do_zc = true;
+			} else {
+				axdev->rx_zc_fallback_small++;
+			}
+			alloc_len = do_zc ? 128 : pkt_len;
 			skb = napi_alloc_skb(rx_napi, alloc_len);
 			if (!skb) {
+				axdev->rx_skb_alloc_failures++;
 				stats->rx_dropped++;
 				goto find_next_rx;
 			}
@@ -1961,12 +2435,31 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 				get_page(desc->page);
 				skb_add_rx_frag(skb, 0, desc->page, page_off, frag_len, frag_len);
 				axdev->rx_zc_frags++;
+				axdev->rx_zc_used_packets++;
+				axdev->rx_copy_bytes += alloc_len;
+				axdev->rx_zc_bytes += frag_len;
 			} else {
 				axdev->rx_copy_pkts++;
+				axdev->rx_copy_bytes += pkt_len;
 			}
 		}
-		if (likely(netdev->features & NETIF_F_RXCSUM)) {
+		if (pkt_hdr.CE || pkt_hdr.L4_err || pkt_hdr.L3_err) {
+			axdev->rx_checksum_errors++;
+			axdev->rx_csum_ce_flags += pkt_hdr.CE;
+			axdev->rx_csum_l3_errors += pkt_hdr.L3_err;
+			axdev->rx_csum_l4_errors += pkt_hdr.L4_err;
+		}
+		if (netdev->features & NETIF_F_RXCSUM) {
 			ax88179a_rx_checksum(skb, &pkt_hdr);
+			if (skb->ip_summed == CHECKSUM_UNNECESSARY)
+				axdev->rx_csum_hw_verified++;
+			else if (!(pkt_hdr.CE || pkt_hdr.L4_err || pkt_hdr.L3_err))
+				axdev->rx_csum_unsupported_l4++;
+			else
+				axdev->rx_csum_sw_fallback++;
+		} else {
+			skb->ip_summed = CHECKSUM_NONE;
+			axdev->rx_csum_offload_disabled++;
 		}
 
 		if (pkt_hdr.vlan_ind)
@@ -1974,24 +2467,43 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 						     pkt_hdr.vlan_tag & VLAN_VID_MASK);
 #ifdef ENABLE_PTP_FUNC
 		if (pkt_hdr.PTP_ind) {
+			if (hdr_offset + 16 > actual_length - AX88179A_RX_HEADER_SIZE) {
+				axdev->rx_bad_ptp_timestamp_oob++;
+				stats->rx_length_errors++;
+				dev_kfree_skb_any(skb);
+				break;
+			}
+			axdev->ptp_rx_timestamps++;
 			ax_rx_get_timestamp(skb, pkt_hdr_ptr + 8, 0);
 			pkt_hdr_ptr += 16;
 		}
 #endif
 		skb->protocol = eth_type_trans(skb, netdev);
 		if (*work_done < budget) {
-			napi_gro_receive(rx_napi, skb);
+			ax_stats_record_gro_result(axdev,
+						   napi_gro_receive(rx_napi, skb));
 
 			*work_done += 1;
 			stats->rx_packets++;
 			stats->rx_bytes += pkt_len;
+		} else if (skb_queue_len(&axdev->rx_queue) >= 1000) {
+			axdev->rx_queue_overflow_packets++;
+			axdev->rx_queue_overflow_bytes += pkt_len;
+			stats->rx_dropped++;
+			dev_kfree_skb_any(skb);
 		} else {
 			__skb_queue_tail(&axdev->rx_queue, skb);
+			axdev->rx_queue_max_depth = max_t(u64,
+				axdev->rx_queue_max_depth,
+				skb_queue_len(&axdev->rx_queue));
 		}
 find_next_rx:
-		rx_data += (pkt_len + ((axdev->ipalign) ? 2 : 0) + 7) & 0x7FFF8;
+		rx_data += stride;
 		pkt_hdr_ptr += 8;
 	}
+out:
+	ax_stats_record_latency(axdev, AX_STATS_RX_FIXUP_LATENCY,
+				ktime_get_ns() - start_ns);
 }
 
 static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
@@ -2007,6 +2519,9 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 	u32 total_wire_len = 0;
 	u8 *lin_contig_start = NULL;
 	u32 lin_contig_len = 0;
+	u64 start_ns = ktime_get_ns();
+	int ret;
+
 
 	__skb_queue_head_init(&skb_head);
 	spin_lock(&tx_queue->lock);
@@ -2024,23 +2539,37 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 		u16 tci = 0;
 		bool want_sg = false;
 		bool m2_head_frag = false;
+		bool is_gso;
 		int nr_frags = 0;
-		u32 padded_pkt_len;
+		u32 gso_segs, padded_pkt_len;
 		u32 pad_len;
 
-		if (!skb) break;
+		if (!skb) {
+			axdev->tx_batch_empty_dequeues++;
+			break;
+		}
+		is_gso = skb_is_gso(skb);
+		gso_segs = skb_shinfo(skb)->gso_segs ?: 1;
 
 		padded_pkt_len = round_up(AX88179A_TX_HEADER_SIZE + skb->len, axdev->tx_align_len);
 		pad_len = padded_pkt_len - (AX88179A_TX_HEADER_SIZE + skb->len);
 
 		if (padded_pkt_len > remain) {
+			axdev->tx_batch_no_room_requeues++;
 			__skb_queue_head(&skb_head, skb);
 			break;
 		}
 
-		if (can_sg) {
+		{
 			bool has_flist = skb_has_frag_list(skb);
+
 			nr_frags = skb_shinfo(skb)->nr_frags;
+			if (skb->head_frag || nr_frags || has_flist) {
+				axdev->tx_sg_candidate_packets++;
+				if (!can_sg)
+					axdev->tx_sg_no_bus_fallbacks++;
+			}
+			if (can_sg) {
 			m2_head_frag = skb->head_frag && !skb_cloned(skb);
 			if (m2_head_frag || nr_frags > 0 || has_flist) {
 				int needed_sgs = (m2_head_frag ? 2 : 1) + nr_frags + (pad_len ? 1 : 0) + (lin_contig_len ? 1 : 0);
@@ -2060,10 +2589,19 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 					want_sg = true;
 				} else {
 					axdev->tx_sg_linear_fallbacks++;
+					if (!flist_ok)
+						axdev->tx_sg_nested_fraglist_fallbacks++;
+					else
+						axdev->tx_sg_limit_fallbacks++;
 				}
 			}
 		}
+		}
 
+		if (skb->ip_summed == CHECKSUM_PARTIAL)
+			axdev->tx_checksum_partial_requests++;
+		if (!IS_ALIGNED((unsigned long)skb->data, axdev->tx_align_len))
+			axdev->tx_skb_data_unaligned++;
 		tx_hdr.length = (skb->len & 0x1FFFFF);
 		tx_hdr.checksum = AX88179A_TX_HEADER_CHKSUM(tx_hdr.length);
 		tx_hdr.max_seg_size = skb_shinfo(skb)->gso_size;
@@ -2076,10 +2614,14 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 #ifdef ENABLE_PTP_FUNC
 		if ((skb_shinfo(skb)->tx_flags & SKBTX_HW_TSTAMP) && axdev->ptp_cfg) {
 			struct sk_buff *ts_skb = skb_clone(skb, GFP_ATOMIC);
+
+			axdev->ptp_tx_requests++;
 			if (ts_skb) {
 				skb_shinfo(skb)->tx_flags |= SKBTX_IN_PROGRESS;
 				skb_queue_tail(&axdev->tx_timestamp, ts_skb);
 				set_bit(AX_TX_TIMESTAMPS, &desc->flags);
+			} else {
+				axdev->ptp_tx_clone_failures++;
 			}
 		}
 #endif
@@ -2105,6 +2647,7 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 					sg_set_buf(&desc->sg[sg_idx++], skb->data, headlen);
 			} else {
 				memcpy(tx_data, skb->data, headlen);
+				axdev->tx_linear_copy_bytes += headlen;
 				tx_data += headlen;
 				if (!lin_contig_start)
 					lin_contig_start = hdr_ptr;
@@ -2136,6 +2679,11 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 			}
 
 			if (pad_len) {
+				axdev->tx_pad_packets++;
+				axdev->tx_pad_bytes += pad_len;
+				axdev->tx_pad_max_bytes =
+					max_t(u64, axdev->tx_pad_max_bytes,
+					      pad_len);
 				memset(tx_data, 0, pad_len);
 				lin_contig_start = tx_data;
 				lin_contig_len = pad_len;
@@ -2143,8 +2691,10 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 			}
 
 			desc->skb_len += skb->len;
-			desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
+			desc->skb_num += gso_segs;
 			total_wire_len += padded_pkt_len;
+			axdev->tx_sg_accepted_packets++;
+			axdev->tx_sg_source_bytes += skb->len;
 			__skb_queue_tail(&desc->tx_done_q, skb);
 		} else {
 			u8 *pkt_start = tx_data;
@@ -2152,15 +2702,26 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 			put_unaligned_le64(raw_tx_hdr, tx_data);
 			tx_data += AX88179A_TX_HEADER_SIZE;
 
-			if (skb_copy_bits(skb, 0, tx_data, skb->len) < 0) {
+			ret = skb_copy_bits(skb, 0, tx_data, skb->len);
+			if (ret < 0) {
+				axdev->tx_copy_bit_failures++;
+				ax_netdev_warn_ratelimited(axdev->netdev,
+					"TX skb copy failed: %d; packet dropped\n",
+					ret);
 				tx_data -= AX88179A_TX_HEADER_SIZE;
 				stats->tx_dropped += skb_shinfo(skb)->gso_segs ?: 1;
 				dev_kfree_skb_any(skb);
 				continue;
 			}
 
+			axdev->tx_linear_copy_bytes += skb->len;
 			tx_data += skb->len;
 			if (pad_len) {
+				axdev->tx_pad_packets++;
+				axdev->tx_pad_bytes += pad_len;
+				axdev->tx_pad_max_bytes =
+					max_t(u64, axdev->tx_pad_max_bytes,
+					      pad_len);
 				memset(tx_data, 0, pad_len);
 				tx_data += pad_len;
 			}
@@ -2170,11 +2731,13 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 			lin_contig_len += padded_pkt_len;
 
 			desc->skb_len += skb->len;
-			desc->skb_num += skb_shinfo(skb)->gso_segs ?: 1;
+			desc->skb_num += gso_segs;
 			total_wire_len += padded_pkt_len;
 			dev_kfree_skb_any(skb);
 		}
 
+		if (is_gso)
+			axdev->tx_gso_segments += gso_segs;
 		remain = axdev->tx_casecade_size - total_wire_len;
 	}
 
@@ -2195,13 +2758,17 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 		spin_unlock(&tx_queue->lock);
 	}
 
-	if (desc->skb_len == 0)
+	if (desc->skb_len == 0) {
+		axdev->tx_empty_batches++;
+		ax_stats_record_latency(axdev, AX_STATS_TX_BATCH_LATENCY,
+					ktime_get_ns() - start_ns);
 		return -1;
-
-	desc->submit_ns = ktime_get_ns();
+	}
 
 	if (sg_idx > 0) {
 		sg_mark_end(&desc->sg[sg_idx - 1]);
+		axdev->tx_sg_entries_max =
+			max_t(u64, axdev->tx_sg_entries_max, sg_idx);
 		usb_fill_bulk_urb(desc->urb, axdev->udev,
 				  usb_sndbulkpipe(axdev->udev, endpoint),
 				  NULL, total_wire_len,
@@ -2224,6 +2791,8 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 		}
 	}
 
+	ax_stats_record_latency(axdev, AX_STATS_TX_BATCH_LATENCY,
+				ktime_get_ns() - start_ns);
 	return 0;
 }
 
@@ -2257,8 +2826,10 @@ static int ax88179a_tx_fixup(struct ax_device *axdev, struct tx_desc *desc)
 	}
 
 	atomic_inc(&axdev->tx_inflight[desc->q_index]);
+	desc->submit_ns = ktime_get_ns();
 	ret = usb_submit_urb(desc->urb, GFP_ATOMIC);
 	if (ret < 0) {
+		axdev->tx_urb_submit_errors++;
 		desc->submit_ns = 0;
 		desc->urb->sg = NULL;
 		desc->urb->num_sgs = 0;
@@ -2313,66 +2884,112 @@ static __cold int ax88179a_system_resume(struct ax_device *axdev)
 static int ax88179a_runtime_suspend(struct ax_device *axdev)
 {
 	u16 reg16, medium_mode;
-	u8 reg8, loop = 100;
+	u8 reg8;
+	int i, ret;
+	bool rx_idle = false, tx_idle = false;
 
 #ifdef ENABLE_PTP_FUNC
 	ax88279_stop_get_ts(axdev);
 #endif
 
-	while (loop--) {
-		ax_read_cmd_nopm(axdev, AX_ACCESS_MAC, 0x57, 2, 2, &reg16, 0);
-		if (reg16 >= 0x11FF)
+	for (i = 0; i < 100; i++) {
+		ret = ax_read_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_FREE_BUF_LOW,
+				       2, 2, &reg16, 0);
+		if (ret < 0) {
+			axdev->runtime_pm_control_errors++;
+			return ret;
+		}
+		if (reg16 >= 0x11FF) {
+			rx_idle = true;
 			break;
+		}
 		mdelay(10);
-	};
-	loop = 100;
-	while (loop--) {
+	}
+	if (!rx_idle) {
+		axdev->runtime_pm_rx_idle_timeouts++;
+		ax_netdev_warn_ratelimited(axdev->netdev,
+			"Runtime suspend: RX free-buffer wait timed out after 100 polls\n");
+	}
+	for (i = 0; i < 100; i++) {
 		u8 reg[4];
-		ax_read_cmd_nopm(axdev, AX88179A_USB_DC, 0x1230, 4, 4, reg, 0);
-		if (reg[2] & 0x02)
-			break;
-		mdelay(10);
-	};
 
-	ax_read_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2,
-			 &medium_mode, 0);
+		ret = ax_read_cmd_nopm(axdev, AX88179A_USB_DC, 0x1230,
+				       4, 4, reg, 0);
+		if (ret < 0) {
+			axdev->runtime_pm_control_errors++;
+			return ret;
+		}
+		if (reg[2] & 0x02) {
+			tx_idle = true;
+			break;
+		}
+		mdelay(10);
+	}
+	if (!tx_idle) {
+		axdev->runtime_pm_tx_idle_timeouts++;
+		ax_netdev_warn_ratelimited(axdev->netdev,
+			"Runtime suspend: USB TX-idle wait timed out after 100 polls\n");
+	}
+
+#define AX_RUNTIME_PM_CMD(command) do { \
+	ret = (command); \
+	if (ret < 0) { \
+		axdev->runtime_pm_control_errors++; \
+		return ret; \
+	} \
+} while (0)
+
+	AX_RUNTIME_PM_CMD(ax_read_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MEDIUM_STATUS_MODE, 2, 2, &medium_mode, 0));
 	medium_mode &= ~AX_MEDIUM_RECEIVE_EN;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2,
-			  &medium_mode);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MEDIUM_STATUS_MODE, 2, 2, &medium_mode));
 
 	reg16 = AX_RX_CTL_STOP;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 2, 2, &reg16);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_RX_CTL, 2, 2, &reg16));
 
 	reg8 = 0x10;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, 0x53, 1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		0x53, 1, 1, &reg8));
 
 	reg8 = 0;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, 0x53, 1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		0x53, 1, 1, &reg8));
 
 	reg8 = 0;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_PATH, 1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_PATH, 1, 1, &reg8));
 
 	reg16 = AX_RX_CTL_START | AX_RX_CTL_AB;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 2, 2, &reg16);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_RX_CTL, 2, 2, &reg16));
 
-	ax_write_cmd_nopm(axdev, AX88179A_WAKEUP_SETTING, 0, 0, 0, NULL);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX88179A_WAKEUP_SETTING,
+		0, 0, 0, NULL));
 
 	reg16 = AX_RX_CTL_AB;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 2, 2, &reg16);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_RX_CTL, 2, 2, &reg16));
 
-	reg16 = AX_RX_CTL_START | AX_RX_CTL_AB ;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 2, 2, &reg16);
+	reg16 = AX_RX_CTL_START | AX_RX_CTL_AB;
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_RX_CTL, 2, 2, &reg16));
 
-	ax_read_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MONITOR_MODE, 1, 1, &reg8, 0);
+	AX_RUNTIME_PM_CMD(ax_read_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MONITOR_MODE, 1, 1, &reg8, 0));
 	reg8 &= 0xE0;
 	reg8 |= AX_MONITOR_MODE_RWLC | AX_MONITOR_MODE_RWMP |
 			AX_MONITOR_MODE_PMETYPE;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MONITOR_MODE, 1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MONITOR_MODE, 1, 1, &reg8));
 
 	medium_mode |= AX_MEDIUM_RECEIVE_EN;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2,
-			  &medium_mode);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MEDIUM_STATUS_MODE, 2, 2, &medium_mode));
+	axdev->runtime_pm_suspend_count++;
 
+#undef AX_RUNTIME_PM_CMD
 	return 0;
 }
 
@@ -2381,49 +2998,68 @@ static int ax88179a_runtime_resume(struct ax_device *axdev)
 	struct ax_link_info *link_info = &axdev->link_info;
 	u16 reg16, medium_mode;
 	u8 reg8;
+	int ret;
 
-	if (!ax88179a_check_phy_power(axdev))
-		ax88179a_set_phy_power(axdev, true, 1);
+	if (!ax88179a_check_phy_power(axdev)) {
+		ret = ax88179a_set_phy_power(axdev, true, 1);
+		if (ret < 0) {
+			axdev->runtime_pm_control_errors++;
+			return ret;
+		}
+	}
 
-	ax_write_cmd_nopm(axdev, AX_FW_MODE, AX_FW_MODE_179A, 0, 0, NULL);
+#define AX_RUNTIME_PM_CMD(command) do { \
+	ret = (command); \
+	if (ret < 0) { \
+		axdev->runtime_pm_control_errors++; \
+		return ret; \
+	} \
+} while (0)
 
-	ax_read_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2,
-			 &medium_mode, 0);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_FW_MODE,
+		AX_FW_MODE_179A, 0, 0, NULL));
+
+	AX_RUNTIME_PM_CMD(ax_read_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MEDIUM_STATUS_MODE, 2, 2, &medium_mode, 0));
 	medium_mode &= ~AX_MEDIUM_RECEIVE_EN;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2,
-			  &medium_mode);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MEDIUM_STATUS_MODE, 2, 2, &medium_mode));
 
 	reg8 = 0xFF;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_BM_INT_MASK,
-			  1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_BM_INT_MASK, 1, 1, &reg8));
 
 	reg8 = 0;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_BM_RX_DMA_CTL,
-			  1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_BM_RX_DMA_CTL, 1, 1, &reg8));
 
 	reg8 = 0;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_BM_TX_DMA_CTL,
-			  1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_BM_TX_DMA_CTL, 1, 1, &reg8));
 
 	reg8 = 0;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_ARC_CTRL,
-			  1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_ARC_CTRL, 1, 1, &reg8));
 
 	reg16 = AX_RX_CTL_STOP;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 2, 2, &reg16);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_RX_CTL, 2, 2, &reg16));
 
 	reg8 = 0;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_PATH, 1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_PATH, 1, 1, &reg8));
 
 	reg8 = 0;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_SWP_CTRL,
-			  1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_SWP_CTRL, 1, 1, &reg8));
 
 	reg16 = AX_RX_CTL_START | AX_RX_CTL_AB | ((axdev->ipalign) ? (AX_RX_CTL_IPE) : 0);
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_RX_CTL, 2, 2, &reg16);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_RX_CTL, 2, 2, &reg16));
 
 	reg8 = AX_MAC_RX_PATH_READY | AX_MAC_TX_PATH_READY;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX88179A_MAC_PATH, 1, 1, &reg8);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX88179A_MAC_PATH, 1, 1, &reg8));
 
 	if (link_info->eth_speed == ETHER_LINK_1000)
 		medium_mode |= AX_MEDIUM_GIGAMODE;
@@ -2432,9 +3068,11 @@ static int ax88179a_runtime_resume(struct ax_device *axdev)
 
 	medium_mode |= AX_MEDIUM_RECEIVE_EN | AX_MEDIUM_RXFLOW_CTRLEN |
 			   AX_MEDIUM_TXFLOW_CTRLEN;
-	ax_write_cmd_nopm(axdev, AX_ACCESS_MAC, AX_MEDIUM_STATUS_MODE, 2, 2,
-			  &medium_mode);
+	AX_RUNTIME_PM_CMD(ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
+		AX_MEDIUM_STATUS_MODE, 2, 2, &medium_mode));
+	axdev->runtime_pm_resume_count++;
 
+#undef AX_RUNTIME_PM_CMD
 	return 0;
 }
 

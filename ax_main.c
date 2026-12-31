@@ -51,7 +51,19 @@ static int
 ax_submit_rx(struct ax_device *netdev, struct rx_desc *desc, gfp_t mem_flags);
 static void ax_set_carrier(struct ax_device *axdev);
 
-static int eth_speed[] = {0, 10, 100, 1000, 2500};
+static u32 ax_link_speed_mbps(u8 speed)
+{
+	switch (speed) {
+	case ETHER_LINK_10:
+		return 10;
+	case ETHER_LINK_100:
+		return 100;
+	case ETHER_LINK_1000:
+		return 1000;
+	default:
+		return 0;
+	}
+}
 
 void ax_get_drvinfo(struct net_device *net, struct ethtool_drvinfo *info)
 {
@@ -82,14 +94,20 @@ int ax_get_link_ksettings(struct net_device *netdev,
 	mutex_lock(&axdev->control);
 
 	mii_ethtool_get_link_ksettings(&axdev->mii, cmd);
+	ret = 0;
 
 	linkmode_set_bit(ETHTOOL_LINK_MODE_Pause_BIT,
 			 cmd->link_modes.supported);
 	linkmode_set_bit(ETHTOOL_LINK_MODE_Asym_Pause_BIT,
 			 cmd->link_modes.supported);
 	{
-		u16 adv = ax_mdio_read(netdev, axdev->mii.phy_id, MII_ADVERTISE);
+		int adv = ax_mdio_read(netdev, axdev->mii.phy_id,
+				       MII_ADVERTISE);
 
+		if (adv < 0) {
+			ret = adv;
+			goto out;
+		}
 		if (adv & ADVERTISE_PAUSE_CAP)
 			linkmode_set_bit(ETHTOOL_LINK_MODE_Pause_BIT,
 					 cmd->link_modes.advertising);
@@ -98,26 +116,11 @@ int ax_get_link_ksettings(struct net_device *netdev,
 					 cmd->link_modes.advertising);
 	}
 
-	if (axdev->chip_version >= AX_VERSION_AX88279) {
-		linkmode_mod_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
-			 cmd->link_modes.supported, 1);
-
-		linkmode_mod_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
-				 cmd->link_modes.advertising,
-				 1);
-
-		linkmode_mod_bit(ETHTOOL_LINK_MODE_2500baseT_Full_BIT,
-				 cmd->link_modes.lp_advertising,
-				 1);
-		if (axdev->intr_link_info.eth_speed == ETHER_LINK_2500)
-			cmd->base.speed = SPEED_2500;
-	}
-
+out:
 	mutex_unlock(&axdev->control);
-
 	usb_autopm_put_interface(axdev->intf);
 
-	return 0;
+	return ret;
 }
 
 int ax_set_link_ksettings(struct net_device *netdev,
@@ -132,13 +135,13 @@ int ax_set_link_ksettings(struct net_device *netdev,
 
 	mutex_lock(&axdev->control);
 
-	mii_ethtool_set_link_ksettings(&axdev->mii, cmd);
+	ret = mii_ethtool_set_link_ksettings(&axdev->mii, cmd);
 
 	mutex_unlock(&axdev->control);
 
 	usb_autopm_put_interface(axdev->intf);
 
-	return 0;
+	return ret;
 }
 u32 ax_get_msglevel(struct net_device *netdev)
 {
@@ -444,6 +447,7 @@ static int __asix_read_cmd(struct ax_device *axdev, u8 cmd, u16 value,
 			   u16 index, u16 size, void *data, int no_pm)
 {
 	int ret;
+	u64 start_ns = ktime_get_ns();
 	_usb_read_function fn;
 
 	if (!no_pm)
@@ -453,6 +457,13 @@ static int __asix_read_cmd(struct ax_device *axdev, u8 cmd, u16 value,
 
 	ret = fn(axdev, cmd, USB_DIR_IN | USB_TYPE_VENDOR |
 		 USB_RECIP_DEVICE, value, index, data, size);
+	axdev->usb_ctrl_in_requests++;
+	if (ret >= 0)
+		axdev->usb_ctrl_in_bytes += ret;
+	else
+		axdev->usb_ctrl_errors++;
+	ax_stats_record_latency(axdev, AX_STATS_USB_CTRL_LATENCY,
+				ktime_get_ns() - start_ns);
 
 	if (unlikely(ret < 0))
 		dev_warn(&axdev->intf->dev,
@@ -466,6 +477,7 @@ static int __asix_write_cmd(struct ax_device *axdev, u8 cmd, u16 value,
 			    u16 index, u16 size, void *data, int no_pm)
 {
 	int ret;
+	u64 start_ns = ktime_get_ns();
 	_usb_write_function fn;
 
 	if (!no_pm)
@@ -475,6 +487,13 @@ static int __asix_write_cmd(struct ax_device *axdev, u8 cmd, u16 value,
 
 	ret = fn(axdev, cmd, USB_DIR_OUT | USB_TYPE_VENDOR |
 		 USB_RECIP_DEVICE, value, index, data, size);
+	axdev->usb_ctrl_out_requests++;
+	if (ret >= 0)
+		axdev->usb_ctrl_out_bytes += ret;
+	else
+		axdev->usb_ctrl_errors++;
+	ax_stats_record_latency(axdev, AX_STATS_USB_CTRL_LATENCY,
+				ktime_get_ns() - start_ns);
 
 	if (unlikely(ret < 0))
 		dev_warn(&axdev->intf->dev,
@@ -576,10 +595,18 @@ static void ax_async_write_callback(struct urb *urb)
 {
 	struct _async_cmd_handle *asyncdata = (typeof(asyncdata))urb->context;
 
-	if (urb->status < 0)
+	if (asyncdata->submit_ns)
+		ax_stats_record_latency(asyncdata->axdev,
+					AX_STATS_USB_CTRL_LATENCY,
+					ktime_get_ns() - asyncdata->submit_ns);
+	if (urb->status < 0) {
+		asyncdata->axdev->usb_ctrl_errors++;
 		dev_err(&asyncdata->axdev->intf->dev,
 			"ax_async_write_callback() failed with %d",
 			urb->status);
+	} else {
+		asyncdata->axdev->usb_ctrl_out_bytes += urb->actual_length;
+	}
 
 	kfree(asyncdata->req);
 	kfree(asyncdata);
@@ -595,8 +622,16 @@ int ax_write_cmd_async(struct ax_device *axdev, u8 cmd, u16 value, u16 index,
 	void *buf = NULL;
 	struct _async_cmd_handle *asyncdata = NULL;
 
+	if (size > 8 || (size && !data)) {
+		axdev->usb_ctrl_errors++;
+		netdev_err(axdev->netdev,
+			   "Invalid async control payload size: %u", size);
+		return -EINVAL;
+	}
+
 	urb = usb_alloc_urb(0, GFP_ATOMIC);
 	if (urb == NULL) {
+		axdev->usb_ctrl_async_alloc_errors++;
 		netdev_err(axdev->netdev,
 			   "Error allocating URB in %s!", __func__);
 		return -ENOMEM;
@@ -604,12 +639,18 @@ int ax_write_cmd_async(struct ax_device *axdev, u8 cmd, u16 value, u16 index,
 
 	req = kzalloc(sizeof(struct usb_ctrlrequest), GFP_ATOMIC);
 	if (!req) {
+		axdev->usb_ctrl_async_alloc_errors++;
+		netdev_err(axdev->netdev,
+			   "Failed to allocate async control request");
 		usb_free_urb(urb);
 		return -ENOMEM;
 	}
 
 	asyncdata = kzalloc(sizeof(struct _async_cmd_handle), GFP_ATOMIC);
 	if (asyncdata == NULL) {
+		axdev->usb_ctrl_async_alloc_errors++;
+		netdev_err(axdev->netdev,
+			   "Failed to allocate async control request context");
 		kfree(req);
 		usb_free_urb(urb);
 		return -ENOMEM;
@@ -623,7 +664,8 @@ int ax_write_cmd_async(struct ax_device *axdev, u8 cmd, u16 value, u16 index,
 		cpu_to_le16s(&asyncdata->rxctl);
 		buf = &asyncdata->rxctl;
 	} else {
-		memcpy(asyncdata->m_filter, data, size);
+		if (size)
+			memcpy(asyncdata->m_filter, data, size);
 		buf = asyncdata->m_filter;
 	}
 
@@ -637,8 +679,12 @@ int ax_write_cmd_async(struct ax_device *axdev, u8 cmd, u16 value, u16 index,
 			     (void *)req, buf, size, ax_async_write_callback,
 			     asyncdata);
 
+	asyncdata->submit_ns = ktime_get_ns();
 	status = usb_submit_urb(urb, GFP_ATOMIC);
+	axdev->usb_ctrl_out_requests++;
 	if (status < 0) {
+		axdev->usb_ctrl_async_submit_errors++;
+		axdev->usb_ctrl_errors++;
 		netdev_err(axdev->netdev,
 			   "Error submitting the control message: status=%d",
 			   status);
@@ -654,28 +700,35 @@ int ax_mmd_read(struct net_device *netdev, int dev_addr, int reg)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
 	u16 res = 0;
+	int ret;
 
-	ax_read_cmd(axdev, AX88179A_PHY_CLAUSE45, (__u16)dev_addr,
-		    (__u16)reg, 2, &res, 1);
+	ret = ax_read_cmd(axdev, AX88179A_PHY_CLAUSE45, (__u16)dev_addr,
+			  (__u16)reg, 2, &res, 1);
+	if (ret < 0)
+		return ret;
 
 	return res;
 }
 
-void ax_mmd_write(struct net_device *netdev, int dev_addr, int reg, int val)
+int ax_mmd_write(struct net_device *netdev, int dev_addr, int reg, int val)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
 	u16 res = (u16)val;
 
-	ax_write_cmd(axdev, AX88179A_PHY_CLAUSE45, (__u16)dev_addr,
-		     (__u16)reg, 2, &res);
+	return ax_write_cmd(axdev, AX88179A_PHY_CLAUSE45, (__u16)dev_addr,
+			    (__u16)reg, 2, &res);
 }
 
 int ax_mdio_read(struct net_device *netdev, int phy_id, int reg)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
-	u16 res;
+	u16 res = 0;
+	int ret;
 
-	ax_read_cmd_nopm(axdev, AX_ACCESS_PHY, phy_id, (__u16)reg, 2, &res, 1);
+	ret = ax_read_cmd_nopm(axdev, AX_ACCESS_PHY, phy_id, (__u16)reg, 2,
+			       &res, 1);
+	if (ret < 0)
+		return ret;
 
 	return res;
 }
@@ -724,6 +777,24 @@ static void ax_read_bulk_callback(struct urb *urb)
 	    !test_bit(AX_ENABLE, &axdev->flags))
 		return;
 
+	if (desc->submit_ns) {
+		ax_stats_record_latency(axdev, AX_STATS_RX_URB_LATENCY,
+					ktime_get_ns() - desc->submit_ns);
+		desc->submit_ns = 0;
+	}
+	if (status == -ENOENT || status == -ECONNRESET)
+		axdev->rx_urb_error_canceled++;
+	else if (status == -ESHUTDOWN)
+		axdev->rx_urb_error_shutdown++;
+	else if (status == -ETIME || status == -ETIMEDOUT)
+		axdev->rx_urb_error_timeout++;
+	else if (status == -EPROTO || status == -EILSEQ)
+		axdev->rx_urb_error_protocol++;
+	else if (status == -EOVERFLOW)
+		axdev->rx_urb_error_overflow++;
+	else if (status)
+		axdev->rx_urb_error_other++;
+
 	netdev = axdev->netdev;
 
 	if (!netif_carrier_ok(netdev))
@@ -733,14 +804,24 @@ static void ax_read_bulk_callback(struct urb *urb)
 
 	if (status)
 		axdev->bulkin_error++;
-	else
+	else {
 		axdev->bulkin_complete++;
+		axdev->rx_urb_bytes += urb->actual_length;
+		if (urb->actual_length > axdev->rx_urb_max_actual_bytes)
+			axdev->rx_urb_max_actual_bytes = urb->actual_length;
+	}
 
 	switch (status) {
 	case 0:
-		if (urb->actual_length < ETH_ZLEN)
+		if (!urb->actual_length) {
+			axdev->rx_urb_zero_length_completions++;
 			break;
-
+		}
+		if (urb->actual_length < ETH_ZLEN) {
+			axdev->rx_urb_short_completions++;
+			axdev->rx_urb_short_bytes += urb->actual_length;
+			break;
+		}
 		spin_lock(&axdev->rx_lock);
 		list_add_tail(&desc->list, &axdev->rx_done);
 		spin_unlock(&axdev->rx_lock);
@@ -796,6 +877,26 @@ void ax_write_bulk_callback(struct urb *urb)
 		axdev->bulkout_error++;
 	else
 		axdev->bulkout_complete++;
+	if (desc->submit_ns) {
+		u64 elapsed_ns = ktime_get_ns() - desc->submit_ns;
+
+		ax_stats_record_latency(axdev, AX_STATS_TX_URB_LATENCY,
+					elapsed_ns);
+		axdev->tx_urb_comp_ns_sum += elapsed_ns;
+		axdev->tx_urb_comp_count++;
+	}
+	if (status == -ENOENT || status == -ECONNRESET)
+		axdev->tx_urb_error_canceled++;
+	else if (status == -ESHUTDOWN)
+		axdev->tx_urb_error_shutdown++;
+	else if (status == -ETIME || status == -ETIMEDOUT)
+		axdev->tx_urb_error_timeout++;
+	else if (status == -EPROTO || status == -EILSEQ)
+		axdev->tx_urb_error_protocol++;
+	else if (status == -EOVERFLOW)
+		axdev->tx_urb_error_overflow++;
+	else if (status)
+		axdev->tx_urb_error_other++;
 
 	if (status) {
 		if (net_ratelimit())
@@ -807,8 +908,6 @@ void ax_write_bulk_callback(struct urb *urb)
 		stats->tx_bytes += desc->skb_len;
 	}
 
-	if (desc->submit_ns)
-		axdev->tx_urb_comp_ns_sum += ktime_get_ns() - desc->submit_ns;
 	desc->submit_ns = 0;
 	desc->urb->sg = NULL;
 	desc->urb->num_sgs = 0;
@@ -852,6 +951,16 @@ static void ax_intr_callback(struct urb *urb)
 		axdev->bulkint_error++;
 	else
 		axdev->bulkint_complete++;
+	if (status == -ENOENT || status == -ECONNRESET)
+		axdev->intr_urb_error_canceled++;
+	else if (status == -ESHUTDOWN)
+		axdev->intr_urb_error_shutdown++;
+	else if (status == -EPROTO || status == -EILSEQ)
+		axdev->intr_urb_error_protocol++;
+	else if (status == -EOVERFLOW)
+		axdev->intr_urb_error_overflow++;
+	else if (status)
+		axdev->intr_urb_error_other++;
 
 	switch (status) {
 	case 0:
@@ -891,12 +1000,14 @@ static void ax_intr_callback(struct urb *urb)
 
 	if (axdev->link) {
 		if (!netif_carrier_ok(axdev->netdev)) {
+			axdev->intr_link_up_events++;
 			axdev->intr_link_info = event->link_info;
 			set_bit(AX_LINK_CHG, &axdev->flags);
 			schedule_delayed_work(&axdev->schedule, 0);
 		}
 	} else {
 		if (netif_carrier_ok(axdev->netdev)) {
+			axdev->intr_link_down_events++;
 			if (axdev->chip_version == AX_VERSION_AX88279A)
 				netif_tx_stop_all_queues(axdev->netdev);
 			else
@@ -909,6 +1020,8 @@ static void ax_intr_callback(struct urb *urb)
 
 resubmit:
 	res = usb_submit_urb(urb, GFP_ATOMIC);
+	if (res)
+		axdev->intr_urb_resubmit_errors++;
 	if (res == -ENODEV) {
 		ax_set_unplug(axdev);
 		netif_device_detach(axdev->netdev);
@@ -1104,8 +1217,10 @@ static void ax_tx_bottom(struct ax_device *axdev, int index,
 			break;
 
 		desc = ax_get_tx_desc(axdev, q_index);
-		if (!desc)
+		if (!desc) {
+			axdev->tx_no_free_desc_stalls++;
 			break;
+		}
 		if (axdev->chip_version == AX_VERSION_AX88279A)
 			desc->q_index = q_index;
 		else
@@ -1146,7 +1261,7 @@ static int ax_rx_bottom(struct ax_device *axdev, int budget)
 {
 	unsigned long flags;
 	struct list_head *cursor, *next, rx_queue;
-	int ret = 0, work_done = 0;
+	int work_done = 0;
 	struct napi_struct *rx_napi = &axdev->rx_napi;
 	struct net_device *netdev = axdev->netdev;
 	struct net_device_stats *stats = ax_get_stats(netdev);
@@ -1160,7 +1275,8 @@ static int ax_rx_bottom(struct ax_device *axdev, int budget)
 				break;
 
 			pkt_len = skb->len;
-			napi_gro_receive(rx_napi, skb);
+			ax_stats_record_gro_result(axdev,
+						   napi_gro_receive(rx_napi, skb));
 			work_done++;
 			stats->rx_packets++;
 			stats->rx_bytes += pkt_len;
@@ -1185,23 +1301,9 @@ static int ax_rx_bottom(struct ax_device *axdev, int budget)
 		if (desc->urb->actual_length < ETH_ZLEN)
 			goto submit;
 
-		if (unlikely(skb_queue_len(&axdev->rx_queue) >= 1000))
-			goto submit;
-
 		axdev->driver_info->rx_fixup(axdev, desc, &work_done, budget);
 submit:
-		if (!ret) {
-			ret = ax_submit_rx(axdev, desc, GFP_ATOMIC);
-		} else {
-			desc->urb->actual_length = 0;
-			list_add_tail(&desc->list, next);
-		}
-	}
-
-	if (!list_empty(&rx_queue)) {
-		spin_lock_irqsave(&axdev->rx_lock, flags);
-		list_splice_tail(&rx_queue, &axdev->rx_done);
-		spin_unlock_irqrestore(&axdev->rx_lock, flags);
+		ax_submit_rx(axdev, desc, GFP_ATOMIC);
 	}
 
 	return work_done;
@@ -1246,7 +1348,15 @@ static int ax_submit_rx(struct ax_device *dev,
 		desc->urb->transfer_flags |= URB_NO_TRANSFER_DMA_MAP;
 	}
 
+	desc->submit_ns = ktime_get_ns();
 	ret = usb_submit_urb(desc->urb, mem_flags);
+	if (ret) {
+		desc->submit_ns = 0;
+		dev->rx_urb_submit_errors++;
+	} else {
+		dev->rx_urb_submits++;
+	}
+
 	if (ret == -ENODEV) {
 		ax_set_unplug(dev);
 		netif_device_detach(dev->netdev);
@@ -1415,6 +1525,7 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 			netif_stop_queue(axdev->netdev);
 
 		ret = NETDEV_TX_BUSY;
+		axdev->tx_xmit_busy_returns++;
 	} else {
 		skb_tx_timestamp(skb);
 
@@ -1422,6 +1533,9 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 			skb_queue_tail(&axdev->tx_queue[index], skb);
 		else
 			skb_queue_tail(&axdev->tx_queue[0], skb);
+		axdev->tx_queue_max_depth = max_t(u64,
+			axdev->tx_queue_max_depth,
+			skb_queue_len(&axdev->tx_queue[index]));
 	}
 
 	if (!list_empty(&axdev->tx_free[index])) {
@@ -1511,7 +1625,13 @@ static int
 ax88179_set_features(struct net_device *net, netdev_features_t features)
 {
 	struct ax_device *dev = netdev_priv(net);
-	u8 reg8 = 0;
+	const u8 tx_csum_mask = AX_TXCOE_TCP | AX_TXCOE_UDP |
+		AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6;
+	const u8 rx_csum_mask = AX_RXCOE_IP | AX_RXCOE_TCP | AX_RXCOE_UDP |
+		AX_RXCOE_ICMP | AX_RXCOE_IGMP | AX_RXCOE_TCPV6 |
+		AX_RXCOE_UDPV6 | AX_RXCOE_ICMPV6;
+	u8 old_tx = 0, new_tx = 0, old_rx = 0, new_rx = 0;
+	bool tx_changed, rx_changed, tx_written = false;
 	int ret;
 
 	netdev_features_t changed = net->features ^ features;
@@ -1523,45 +1643,90 @@ ax88179_set_features(struct net_device *net, netdev_features_t features)
 	if (ret < 0)
 		return ret;
 
-	if (changed & NETIF_F_IP_CSUM) {
-		if (ax_read_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8, 0) >= 0) {
-			reg8 ^= AX_TXCOE_TCP | AX_TXCOE_UDP;
-			ax_write_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
+	tx_changed = changed & (NETIF_F_HW_CSUM | NETIF_F_IP_CSUM |
+				NETIF_F_IPV6_CSUM);
+	rx_changed = changed & NETIF_F_RXCSUM;
+	if (tx_changed) {
+		ret = ax_read_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1,
+				  &old_tx, 0);
+		if (ret < 0)
+			goto out;
+		new_tx = old_tx & ~tx_csum_mask;
+		if (features & NETIF_F_HW_CSUM)
+			new_tx |= tx_csum_mask;
+		else {
+			if (features & NETIF_F_IP_CSUM)
+				new_tx |= AX_TXCOE_TCP | AX_TXCOE_UDP;
+			if (features & NETIF_F_IPV6_CSUM)
+				new_tx |= AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6;
+		}
+	}
+	if (rx_changed) {
+		ret = ax_read_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1,
+				  &old_rx, 0);
+		if (ret < 0)
+			goto out;
+		new_rx = old_rx & ~rx_csum_mask;
+		if (features & NETIF_F_RXCSUM)
+			new_rx |= rx_csum_mask;
+	}
+
+	if (tx_changed && new_tx != old_tx) {
+		ret = ax_write_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1,
+				   &new_tx);
+		if (ret < 0)
+			goto out;
+		tx_written = true;
+	}
+	if (rx_changed && new_rx != old_rx) {
+		ret = ax_write_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1,
+				   &new_rx);
+		if (ret < 0) {
+			if (tx_written) {
+				int rollback_ret = ax_write_cmd(dev, AX_ACCESS_MAC,
+					AX_TXCOE_CTL, 1, 1, &old_tx);
+
+				if (rollback_ret < 0)
+					netdev_err(net,
+						"Checksum configuration rollback failed: %d\n",
+						rollback_ret);
+			}
+			goto out;
 		}
 	}
 
-	if (changed & NETIF_F_IPV6_CSUM) {
-		if (ax_read_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8, 0) >= 0) {
-			reg8 ^= AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6;
-			ax_write_cmd(dev, AX_ACCESS_MAC, AX_TXCOE_CTL, 1, 1, &reg8);
-		}
-	}
-
-	if (changed & NETIF_F_RXCSUM) {
-		if (ax_read_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8, 0) >= 0) {
-			reg8 ^= AX_RXCOE_IP | AX_RXCOE_TCP | AX_RXCOE_UDP |
-				AX_RXCOE_ICMP | AX_RXCOE_IGMP |
-				AX_RXCOE_TCPV6 | AX_RXCOE_UDPV6 | AX_RXCOE_ICMPV6;
-			ax_write_cmd(dev, AX_ACCESS_MAC, AX_RXCOE_CTL, 1, 1, &reg8);
-		}
-	}
-
+	if (tx_written)
+		dev->tx_checksum_offload_changes++;
+	if (rx_changed && new_rx != old_rx)
+		dev->rx_checksum_offload_changes++;
+	ret = 0;
+out:
 	usb_autopm_put_interface(dev->intf);
-	return 0;
+	return ret;
 }
 
 static void ax_set_carrier(struct ax_device *axdev)
 {
 	struct net_device *netdev = axdev->netdev;
+	u64 now_ns;
+	u64 link_duration_ns;
+	const char *usb_speed;
 	int i;
 
 	if (axdev->link) {
 		if (!netif_carrier_ok(netdev)) {
+			int ret;
+
 #ifdef ENABLE_PTP_FUNC
 			axdev->driver_info->ptp_pps_ctrl(axdev, 1);
 #endif
-			if (axdev->driver_info->link_reset(axdev))
+			ret = axdev->driver_info->link_reset(axdev);
+			if (ret) {
+				axdev->link_reset_errors++;
+				netdev_err(netdev, "Link initialization failed: %d\n",
+					   ret);
 				return;
+			}
 
 			if (axdev->chip_version == AX_VERSION_AX88279A)
 				netif_tx_stop_all_queues(netdev);
@@ -1577,15 +1742,53 @@ static void ax_set_carrier(struct ax_device *axdev)
 				netif_tx_wake_all_queues(netdev);
 			else
 				netif_wake_queue(netdev);
+			axdev->link_up_events++;
+			axdev->link_up_since_ns = ktime_get_ns();
+			switch (axdev->udev->speed) {
+			case USB_SPEED_LOW:
+				usb_speed = "low speed";
+				break;
+			case USB_SPEED_FULL:
+				usb_speed = "full speed";
+				break;
+			case USB_SPEED_HIGH:
+				usb_speed = "high speed";
+				break;
+			case USB_SPEED_WIRELESS:
+				usb_speed = "wireless";
+				break;
+			case USB_SPEED_SUPER:
+				usb_speed = "SuperSpeed";
+				break;
+			case USB_SPEED_SUPER_PLUS:
+				usb_speed = "SuperSpeedPlus";
+				break;
+			default:
+				usb_speed = "unknown USB speed";
+				break;
+			}
+			netdev_info(netdev,
+				    "Link up: %u Mb/s, %s duplex; USB %s; EEE %s; pause RX=%s TX=%s; RX coalescing %u us (%s)\n",
+				    ax_link_speed_mbps(axdev->link_info.eth_speed),
+				    axdev->link_info.full_duplex ? "full" : "half",
+				    usb_speed, axdev->eee_active ? "active" : "inactive",
+				    (axdev->medium_mode & AX_MEDIUM_RXFLOW_CTRLEN) ?
+				    "on" : "off",
+				    (axdev->medium_mode & AX_MEDIUM_TXFLOW_CTRLEN) ?
+				    "on" : "off", axdev->coalesce,
+				    axdev->adaptive_rx ? "adaptive" : "fixed");
 		}
-		netdev_info(axdev->netdev, "link up, %uMbps, %s-duplex\n",
-			(axdev->link_info.eth_speed > ETHER_LINK_2500) ?
-			0 : eth_speed[axdev->link_info.eth_speed],
-			(axdev->link_info.full_duplex ||
-			axdev->link_info.eth_speed == ETHER_LINK_2500) ?
-			"full" : "half");
 	} else {
 		if (netif_carrier_ok(netdev)) {
+			now_ns = ktime_get_ns();
+			axdev->link_down_events++;
+			link_duration_ns = 0;
+			if (axdev->link_up_since_ns) {
+				link_duration_ns =
+					now_ns - axdev->link_up_since_ns;
+				axdev->link_up_total_ns += link_duration_ns;
+				axdev->link_up_since_ns = 0;
+			}
 			netif_carrier_off(netdev);
 #ifdef ENABLE_PTP_FUNC
 			axdev->driver_info->ptp_pps_ctrl(axdev, 0);
@@ -1605,8 +1808,9 @@ static void ax_set_carrier(struct ax_device *axdev)
 			napi_enable(&axdev->rx_napi);
 			for (i = 0; i < axdev->driver_info->tx_num; i++)
 				napi_enable(&axdev->tx_napi[i]);
+			netdev_info(netdev, "Link down after %llu ms\n",
+				    link_duration_ns / NSEC_PER_MSEC);
 		}
-		netdev_info(axdev->netdev, "link down\n");
 	}
 }
 
@@ -1698,6 +1902,7 @@ int ax_usb_command(struct ax_device *axdev, struct _ax_ioctl_command *info)
 	u32 pipe = 0;
 	u16 size = usb_cmd->size;
 	u8 reqtype;
+	u64 start_ns = ktime_get_ns();
 
 	if (size > sizeof(usb_cmd->cmd_data))
 		return -EINVAL;
@@ -1719,12 +1924,25 @@ int ax_usb_command(struct ax_device *axdev, struct _ax_ioctl_command *info)
 	err = usb_control_msg(axdev->udev, pipe,
 			      usb_cmd->cmd, reqtype, usb_cmd->value,
 			      usb_cmd->index, buf, size, timeout);
+	if (usb_cmd->ops == USB_READ_OPS) {
+		axdev->usb_ctrl_in_requests++;
+		if (err >= 0)
+			axdev->usb_ctrl_in_bytes += err;
+	} else {
+		axdev->usb_ctrl_out_requests++;
+		if (err >= 0)
+			axdev->usb_ctrl_out_bytes += err;
+	}
+	if (err < 0)
+		axdev->usb_ctrl_errors++;
 	if (err > 0 && err <= size)
-		memcpy(&usb_cmd->cmd_data, buf, size);
+		memcpy(&usb_cmd->cmd_data, buf, err);
 
 	kfree(buf);
+	ax_stats_record_latency(axdev, AX_STATS_USB_CTRL_LATENCY,
+				ktime_get_ns() - start_ns);
 
-	return 0;
+	return err < 0 ? err : 0;
 }
 
 static int ax_open(struct net_device *netdev)
@@ -2033,6 +2251,7 @@ static int ax_probe(struct usb_interface *intf, const struct usb_device_id *id)
 	}
 
 	axdev = netdev_priv(netdev);
+	spin_lock_init(&axdev->diag_lock);
 	axdev->driver_info = info;
 
 	netdev->watchdog_timeo = AX_TX_TIMEOUT;

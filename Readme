@@ -209,8 +209,7 @@ and so, go to the driver directory and execute the following command:
 
 	$sudo ./ax88279_179ab_772e_ieee ieeetest speed option
 	    -- AX88279_179AB_772E IEEE Test Tool
-		[speed]  - 2500: 2500Mbps,  1000: 1000Mbps,  100: 100Mbps,  10: 10Mbps
-		[option] - For 2500Mbps
+		[speed]  - 1000: 1000Mbps,  100: 100Mbps,  10: 10Mbps
 				M1: Mode 1
 				M2: Mode 2
 				M3: Mode 3

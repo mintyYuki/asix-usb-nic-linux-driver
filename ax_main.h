@@ -399,6 +399,7 @@ struct rx_desc {
 	void				*head;
 	dma_addr_t			dma;
 	bool				is_coherent;
+	u64				submit_ns;
 };
 
 enum __ax_tx_flags {
@@ -446,7 +447,6 @@ enum ax_ether_link_speed {
 	ETHER_LINK_10	= 1,
 	ETHER_LINK_100	= 2,
 	ETHER_LINK_1000	= 3,
-	ETHER_LINK_2500	= 4,
 };
 
 struct ax_link_info {
@@ -454,6 +454,23 @@ struct ax_link_info {
 	   full_duplex	: 1,
 	   usb_speed	: 4;
 } __packed;
+
+#define AX_STATS_LATENCY_BUCKETS 16
+
+struct ax_latency_histogram {
+	u64 samples;
+	u64 total_ns;
+	u64 max_ns;
+	u64 buckets[AX_STATS_LATENCY_BUCKETS];
+};
+
+enum ax_stats_latency_id {
+	AX_STATS_RX_URB_LATENCY,
+	AX_STATS_TX_URB_LATENCY,
+	AX_STATS_RX_FIXUP_LATENCY,
+	AX_STATS_TX_BATCH_LATENCY,
+	AX_STATS_USB_CTRL_LATENCY,
+};
 
 struct rx_coe_status {
 	u16 TCOMatch 	: 1;
@@ -478,7 +495,7 @@ struct ax_device {
 	struct list_head 			rx_done, tx_free[AX_TX_MAX_QUEUE_SIZE];
 	struct sk_buff_head 		tx_queue[AX_TX_MAX_QUEUE_SIZE];
 	struct sk_buff_head 		rx_queue;
-	spinlock_t 					rx_lock, tx_lock;
+	spinlock_t 					rx_lock, tx_lock, diag_lock;
 	struct delayed_work 		schedule;
 	struct mii_if_info 			mii;
 	struct mutex 				control;
@@ -492,6 +509,7 @@ struct ax_device {
 	u32 						msg_enable;
 	u32							tx_qlen;
 	u32 						coalesce;
+	u16						medium_mode;
 	u32 						max_mtu;
 	u16 						speed;
 	u8 							*intr_buff;
@@ -520,6 +538,9 @@ struct ax_device {
 	struct delayed_work		adaptive_rx_work;
 	u64				last_rx_packets;
 	u64				last_rx_bytes;
+	u64				last_tx_packets;
+	u64				last_tx_bytes;
+	u64				last_rate_sample_ns;
 	u8				adaptive_down_cnt;
 	atomic_t			tx_inflight[AX_TX_MAX_QUEUE_SIZE];
 	u64				tx_queue_stops;
@@ -529,12 +550,17 @@ struct ax_device {
 	u64				tx_non_gso_pkts;
 	u32				tx_gso_max_len;
 	u64				tx_urb_submits;
+	u64				tx_urb_submit_errors;
 	u64				tx_urb_bytes;
+	u64				tx_urb_comp_count;
 	u64				tx_napi_polls;
 	u64				tx_napi_empty_polls;
 	u32				tx_max_batch_pkts;
 	u32				tx_max_batch_bytes;
 	u64				rx_napi_polls;
+	u64				rx_urb_bytes;
+	u64				rx_urb_submit_errors;
+	u64				rx_urb_submits;
 	u32				rx_max_batch_pkts;
 	u64				tx_single_skb_batches;
 	u64				tx_multi_skb_batches;
@@ -544,10 +570,152 @@ struct ax_device {
 	u64				tx_urb_comp_ns_sum;
 	unsigned int			rx_order;
 	u64				rx_zc_frags;
+	u64				rx_zc_bytes;
 	u64				rx_copy_pkts;
+	u64				rx_copy_bytes;
 	u64				rx_page_recycles;
 	u64				rx_page_allocs;
 	u64				rx_page_fallbacks;
+	u64				rx_checksum_errors;
+	u64				ptp_rx_timestamps;
+	u64				ptp_tx_requests;
+	u64				ptp_tx_clone_failures;
+	u64				ptp_tx_matches;
+	struct ax_latency_histogram rx_urb_latency;
+	struct ax_latency_histogram tx_urb_latency;
+	struct ax_latency_histogram rx_fixup_latency;
+	struct ax_latency_histogram tx_batch_latency;
+	struct ax_latency_histogram usb_ctrl_latency;
+	u64				link_up_events;
+	u64				link_down_events;
+	u64				link_up_since_ns;
+	u64				link_up_total_ns;
+	u64				link_reset_errors;
+	u64				eee_apply_errors;
+	u64				eee_status_errors;
+	u64				runtime_pm_suspend_count;
+	u64				runtime_pm_resume_count;
+	u64				runtime_pm_rx_idle_timeouts;
+	u64				runtime_pm_tx_idle_timeouts;
+	u64				runtime_pm_control_errors;
+	u64				usb_ctrl_in_requests;
+	u64				usb_ctrl_out_requests;
+	u64				usb_ctrl_in_bytes;
+	u64				usb_ctrl_out_bytes;
+	u64				usb_ctrl_errors;
+	u64				usb_ctrl_async_submit_errors;
+	u64				usb_ctrl_async_alloc_errors;
+	u64				int_aggressive_apply_count;
+	u64				int_aggressive_apply_errors;
+	u64				rx_urb_short_completions;
+	u64				rx_urb_short_bytes;
+	u64				rx_urb_zero_length_completions;
+	u64				rx_urb_max_actual_bytes;
+	u64				rx_urb_error_canceled;
+	u64				rx_urb_error_shutdown;
+	u64				rx_urb_error_timeout;
+	u64				rx_urb_error_protocol;
+	u64				rx_urb_error_overflow;
+	u64				rx_urb_error_other;
+	u64				tx_urb_error_canceled;
+	u64				tx_urb_error_shutdown;
+	u64				tx_urb_error_timeout;
+	u64				tx_urb_error_protocol;
+	u64				tx_urb_error_overflow;
+	u64				tx_urb_error_other;
+	u64				intr_urb_resubmit_errors;
+	u64				intr_urb_error_canceled;
+	u64				intr_urb_error_shutdown;
+	u64				intr_urb_error_protocol;
+	u64				intr_urb_error_overflow;
+	u64				intr_urb_error_other;
+	u64				intr_link_up_events;
+	u64				intr_link_down_events;
+	u64				rx_bad_footer_short;
+	u64				rx_bad_header_count_zero;
+	u64				rx_bad_header_table_overrun;
+	u64				rx_bad_header_offset_misaligned;
+	u64				rx_bad_header_offset_oob;
+	u64				rx_bad_packet_header_oob;
+	u64				rx_bad_ptp_timestamp_oob;
+	u64				rx_bad_packet_len_short;
+	u64				rx_bad_packet_len_overrun;
+	u64				rx_hw_drop_flags;
+	u64				rx_hw_drop_drops;
+	u64				rx_hw_drop_passed;
+	u64				rx_skb_alloc_failures;
+	u64				rx_queue_overflow_packets;
+	u64				rx_queue_overflow_bytes;
+	u64				rx_queue_max_depth;
+	u64				rx_ipalign_bytes;
+	u64				rx_stride_pad_bytes;
+	u64				rx_zc_eligible_packets;
+	u64				rx_zc_used_packets;
+	u64				rx_zc_fallback_blocked;
+	u64				rx_zc_fallback_no_page;
+	u64				rx_zc_fallback_small;
+	u64				rx_max_frame_bytes;
+	u64				rx_runt_frames;
+	u64				rx_csum_ce_flags;
+	u64				rx_csum_l3_errors;
+	u64				rx_csum_l4_errors;
+	u64				rx_csum_hw_verified;
+	u64				rx_csum_sw_fallback;
+	u64				rx_csum_unsupported_l4;
+	u64				rx_csum_offload_disabled;
+	u64				rx_gro_calls;
+	u64				rx_gro_merged;
+	u64				rx_gro_merged_free;
+	u64				rx_gro_held;
+	u64				rx_gro_normal;
+	u64				rx_gro_consumed;
+	u64				rx_adaptive_samples;
+	u64				rx_adaptive_changes;
+	u64				rx_adaptive_increases;
+	u64				rx_adaptive_decreases;
+	u64				rx_adaptive_holds;
+	u64				rx_adaptive_target_0_samples;
+	u64				rx_adaptive_target_250_samples;
+	u64				rx_adaptive_target_800_samples;
+	u64				rx_adaptive_target_1600_samples;
+	u64				rx_adaptive_target_2400_samples;
+	u64				rx_rate_window_ms;
+	u64				rx_pps_current;
+	u64				rx_pps_max;
+	u64				rx_mbps_current;
+	u64				rx_mbps_max;
+	u64				tx_pps_current;
+	u64				tx_pps_max;
+	u64				tx_mbps_current;
+	u64				tx_mbps_max;
+	u64				tx_queue_max_depth;
+	u64				tx_no_free_desc_stalls;
+	u64				tx_xmit_busy_returns;
+	u64				tx_batch_empty_dequeues;
+	u64				tx_batch_no_room_requeues;
+	u64				tx_empty_batches;
+	u64				tx_sg_candidate_packets;
+	u64				tx_sg_accepted_packets;
+	u64				tx_sg_no_bus_fallbacks;
+	u64				tx_sg_nested_fraglist_fallbacks;
+	u64				tx_sg_limit_fallbacks;
+	u64				tx_sg_entries_max;
+	u64				tx_pad_packets;
+	u64				tx_pad_bytes;
+	u64				tx_pad_max_bytes;
+	u64				tx_linear_copy_bytes;
+	u64				tx_copy_bit_failures;
+	u64				tx_sg_source_bytes;
+	u64				tx_skb_data_unaligned;
+	u64				tx_checksum_partial_requests;
+	u64				tx_gso_segments;
+	u64				rx_checksum_offload_changes;
+	u64				tx_checksum_offload_changes;
+	u64				rx_coalesce_apply_errors;
+	u64				rx_coalesce_changes;
+	u64				rx_coalesce_rejected;
+	u64				rx_coalesce_timer_ticks;
+	u64				rx_coalesce_timer_saturations;
 	bool 						tx_header_cksum;
 	unsigned char 				chip_version;
 	unsigned char 				sub_version;
@@ -608,7 +776,8 @@ struct _async_cmd_handle {
 	struct usb_ctrlrequest *req;
 	u8 	m_filter[8];
 	u16 rxctl;
-} __packed;
+	u64 submit_ns;
+};
 
 #define AX_INT_PPLS_LINK		(1 << 0)
 #define AX_INT_SPLS_LINK		(1 << 1)
@@ -681,6 +850,9 @@ int ax_get_mac_pass(struct ax_device *axdev, u8 *mac);
 u8 ax_get_water_level_high_val(unsigned int mtu);
 int ax_check_ether_addr(struct ax_device *axdev, struct sockaddr *p);
 void ax_set_tx_qlen(struct ax_device *dev);
+void ax_stats_record_latency(struct ax_device *axdev,
+			     enum ax_stats_latency_id id, u64 elapsed_ns);
+void ax_stats_record_gro_result(struct ax_device *axdev, int result);
 void ax_write_bulk_callback(struct urb *urb);
 
 void ax_get_drvinfo(struct net_device *net, struct ethtool_drvinfo *info);
@@ -722,7 +894,7 @@ int ax_write_cmd_async
 (struct ax_device *axdev, u8 cmd, u16 value, u16 index, u16 size, void *data);
 
 int ax_mmd_read(struct net_device *netdev, int dev_addr, int reg);
-void ax_mmd_write(struct net_device *netdev, int dev_addr, int reg, int val);
+int ax_mmd_write(struct net_device *netdev, int dev_addr, int reg, int val);
 
 int ax_mdio_read(struct net_device *netdev, int phy_id, int reg);
 void ax_mdio_write(struct net_device *netdev, int phy_id, int reg, int val);

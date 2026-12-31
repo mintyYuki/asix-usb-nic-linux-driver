@@ -42,20 +42,8 @@ const char ieeetest_str1[] =
 "./ax88279_179ab_772e_ieee ieeetest [speed] [option]\n"
 "    -- AX88279_179AB_772E IEEE Test Tool\n";
 const char ieeetest_str2[] =
-"        [speed]    -2500: 2500Mps - 1000: 1000Mbps,  100: 100Mbps,  10: 10Mbps\n"
-"        [option]   - For 2500Mbps\n"
-"			M1: Mode 1\n"
-"			M2: Mode 2\n"
-"			M3: Mode 3\n"
-"			M4: Mode 4\n"
-"			\t P1: Pair 1\n"
-"			\t P2: Pair 2\n"
-"			\t P3: Pair 3\n"
-"			\t P4: Pair 4\n"
-"			\t P5: Pair 5\n"
-"			M5: Mode 5\n"
-"			M6: Mode 6\n"
-"			- For 1000Mbps\n"
+"        [speed]    -1000: 1000Mbps,  100: 100Mbps,  10: 10Mbps\n"
+"        [option]   - For 1000Mbps\n"
 "			M1: Mode 1\n"
 "			M2: Mode 2\n"
 "			M3: Mode 3\n"
@@ -171,53 +159,7 @@ static int ieeetest_func(struct ax_command_info *info)
 
 	ioctl_cmd.ieee.subtype = 0;
 
-	if (!strcmp(info->argv[2], "2500") && strlen(info->argv[2]) == 4) {
-		ioctl_cmd.ieee.speed = 2500;
-		if (!strcmp(info->argv[3], "M1")) {
-			printf("Test item: 2500M M1\n");
-			ioctl_cmd.ieee.type = IEEE_2500M1;
-		} else if (!strcmp(info->argv[3], "M2")) {
-			printf("Test item: 2500M M2\n");
-			ioctl_cmd.ieee.type = IEEE_2500M2;
-		} else if (!strcmp(info->argv[3], "M3")) {
-			printf("Test item: 2500M M3\n");
-			ioctl_cmd.ieee.type = IEEE_2500M3;
-		} else if (!strcmp(info->argv[3], "M4")) {
-			ioctl_cmd.ieee.type = IEEE_2500M4;
-			if (info->argc != 5) {
-				printf("Invalid option\n");
-				return -FAIL_IVALID_VALUE;
-			}
-			if (!strcmp(info->argv[4], "P1")) {
-				ioctl_cmd.ieee.subtype = IEEE_2500M4_P1;
-				printf("Test item: 2500M M4 P1\n");
-			} else if (!strcmp(info->argv[4], "P2")) {
-				ioctl_cmd.ieee.subtype = IEEE_2500M4_P2;
-				printf("Test item: 2500M M4 P2\n");
-			} else if (!strcmp(info->argv[4], "P3")) {
-				ioctl_cmd.ieee.subtype = IEEE_2500M4_P3;
-				printf("Test item: 2500M M4 P3\n");
-			} else if (!strcmp(info->argv[4], "P4")) {
-				ioctl_cmd.ieee.subtype = IEEE_2500M4_P4;
-				printf("Test item: 2500M M4 P4\n");
-			} else if (!strcmp(info->argv[4], "P5")) {
-				ioctl_cmd.ieee.subtype = IEEE_2500M4_P5;
-				printf("Test item: 2500M M4 P5\n");
-			} else {
-				printf("Invalid option\n");
-				return -FAIL_IVALID_VALUE;
-			}
-		} else if (!strcmp(info->argv[3], "M5")) {
-			printf("Test item: 2500M M5\n");
-			ioctl_cmd.ieee.type = IEEE_2500M5;
-		} else if (!strcmp(info->argv[3], "M6")) {
-			printf("Test item: 2500M M6\n");
-			ioctl_cmd.ieee.type = IEEE_2500M6;
-		} else {
-			printf("Invalid option\n");
-			return -FAIL_IVALID_VALUE;
-		}
-	} else if (!strcmp(info->argv[2], "1000") && strlen(info->argv[2]) == 4) {
+	if (!strcmp(info->argv[2], "1000") && strlen(info->argv[2]) == 4) {
 		ioctl_cmd.ieee.speed = 1000;
 		if (!strcmp(info->argv[3], "M1")) {
 			printf("Test item: 1000M M1\n");
