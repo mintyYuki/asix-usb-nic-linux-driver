@@ -223,7 +223,7 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_CLK_SELECT_BCS			0x01
 	#define AX_CLK_SELECT_ACS			0x02
 	#define AX_CLK_SELECT_ACSREQ		0x10
-	#define AX_CLK_SELECT_ULR 0x08
+	#define AX_CLK_SELECT_ULR			0x08
 
 #define AX_RXCOE_CTL					0x34
 	#define AX_RXCOE_IP					0x01
@@ -522,7 +522,7 @@ struct ax_device {
 	u32 						tx_aggr_max_frames;
 	u32 						rx_copybreak;
 	u32 						tx_copybreak;
-	u8 						rx_frames;
+	u8							rx_frames;
 	bool 						ephy_edpd;
 	u32 						gso_max_size;
 	u8 							fw_version[4];
