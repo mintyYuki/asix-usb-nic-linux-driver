@@ -14,6 +14,7 @@
  * You should have received a copy of the GNU General Public License along with
  * this program. If not, see <https://www.gnu.org/licenses/>.
  ******************************************************************************/
+#include <net/gso.h>
 #include "ax_main.h"
 #include <linux/unaligned.h>
 #include "ax88179a.h"
@@ -23,29 +24,7 @@
 
 #ifdef ENABLE_AUTODETACH_FUNC
 static int autodetach = -1;
-module_param(autodetach, int, 0);
-MODULE_PARM_DESC(autodetach, "Autodetach configuration");
 #endif
-
-static int bctrl = -1;
-module_param(bctrl, int, 0);
-MODULE_PARM_DESC(bctrl, "RX Bulk Control");
-
-static int blwt = -1;
-module_param(blwt, int, 0);
-MODULE_PARM_DESC(blwt, "RX Bulk Timer Low");
-
-static int bhit = -1;
-module_param(bhit, int, 0);
-MODULE_PARM_DESC(bhit, "RX Bulk Timer High");
-
-static int bsize = -1;
-module_param(bsize, int, 0);
-MODULE_PARM_DESC(bsize, "RX Bulk Queue Size");
-
-static int bifg = -1;
-module_param(bifg, int, 0);
-MODULE_PARM_DESC(bifg, "RX Bulk Inter Frame Gap");
 
 static int
 ax_submit_rx(struct ax_device *netdev, struct rx_desc *desc, gfp_t mem_flags);
@@ -1042,7 +1021,7 @@ static void ax_free_dma_buf(struct usb_device *udev, size_t size, void *buf,
 		kfree(buf);
 }
 
-static void ax_free_buffer(struct ax_device *axdev)
+void ax_free_buffer(struct ax_device *axdev)
 {
 	int i, j;
 
@@ -1082,7 +1061,7 @@ static void ax_free_buffer(struct ax_device *axdev)
 	axdev->intr_buff = NULL;
 }
 
-static int ax_alloc_buffer(struct ax_device *axdev)
+int ax_alloc_buffer(struct ax_device *axdev)
 {
 	struct net_device *netdev = axdev->netdev;
 	struct usb_interface *intf = axdev->intf;
@@ -1463,8 +1442,22 @@ static void ax_tx_timeout(struct net_device *netdev, unsigned int txqueue)
 
 	netif_warn(axdev, tx_err, netdev, "Tx timeout\n");
 
-	/*TODO: EINPROGRESS currently only handles multi-queue case.
-			Other protection mechanisms are needed.*/
+	if (txqueue < axdev->tx_queue_num &&
+	    atomic_read(&axdev->tx_inflight[txqueue]) == 0 &&
+	    !skb_queue_empty(&axdev->tx_queue[txqueue])) {
+		struct sk_buff_head drop_q;
+		struct sk_buff *dskb;
+		__skb_queue_head_init(&drop_q);
+		spin_lock_bh(&axdev->tx_queue[txqueue].lock);
+		skb_queue_splice_init(&axdev->tx_queue[txqueue], &drop_q);
+		spin_unlock_bh(&axdev->tx_queue[txqueue].lock);
+		while ((dskb = __skb_dequeue(&drop_q))) {
+			ax_get_stats(netdev)->tx_dropped += skb_shinfo(dskb)->gso_segs ?: 1;
+			dev_kfree_skb_any(dskb);
+		}
+		netif_wake_subqueue(netdev, txqueue);
+		return;
+	}
 	if (axdev->tx_list[txqueue]->urb->status != -EINPROGRESS)
 		usb_queue_reset_device(axdev->intf);
 	else
@@ -1515,6 +1508,30 @@ static netdev_tx_t ax_start_xmit(struct sk_buff *skb, struct net_device *netdev)
 		lso_mss = get_lso_info(axdev, skb, &lso_tci);
 		if (lso_mss) {
 			skb_shinfo(skb)->gso_size = lso_mss;
+		}
+	}
+	{
+		u32 wire_need = round_up(AX88179A_TX_HEADER_SIZE + skb->len, axdev->tx_align_len);
+		if (unlikely(wire_need > axdev->tx_casecade_size)) {
+			if (skb_is_gso(skb)) {
+				struct sk_buff *segs, *nskb;
+				netdev_features_t features = netdev->features & ~NETIF_F_GSO_MASK;
+				segs = skb_gso_segment(skb, features);
+				dev_kfree_skb_any(skb);
+				if (IS_ERR_OR_NULL(segs)) {
+					ax_get_stats(netdev)->tx_dropped++;
+					return NETDEV_TX_OK;
+				}
+				skb_list_walk_safe(segs, segs, nskb) {
+					skb_mark_not_on_list(segs);
+					ax_start_xmit(segs, netdev);
+				}
+				return NETDEV_TX_OK;
+			} else if (wire_need > axdev->tx_buf) {
+				ax_get_stats(netdev)->tx_dropped++;
+				dev_kfree_skb_any(skb);
+				return NETDEV_TX_OK;
+			}
 		}
 	}
 	if (skb_queue_len(&axdev->tx_queue[index]) >= axdev->tx_qlen) {
@@ -1945,7 +1962,7 @@ int ax_usb_command(struct ax_device *axdev, struct _ax_ioctl_command *info)
 	return err < 0 ? err : 0;
 }
 
-static int ax_open(struct net_device *netdev)
+int ax_open(struct net_device *netdev)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
 	int res = 0;
@@ -2001,7 +2018,7 @@ out_free:
 	return res;
 }
 
-static int ax_close(struct net_device *netdev)
+int ax_close(struct net_device *netdev)
 {
 	struct ax_device *axdev = netdev_priv(netdev);
 	int ret = 0;

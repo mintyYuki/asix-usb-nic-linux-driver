@@ -223,7 +223,8 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_CLK_SELECT_BCS			0x01
 	#define AX_CLK_SELECT_ACS			0x02
 	#define AX_CLK_SELECT_ACSREQ		0x10
-	#define AX_CLK_SELECT_ULR			0x08
+	#define AX_CLK_SELECT_ULR 0x08
+
 #define AX_RXCOE_CTL					0x34
 	#define AX_RXCOE_IP					0x01
 	#define AX_RXCOE_TCP				0x02
@@ -234,10 +235,6 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_RXCOE_UDPV6				0x40
 	#define AX_RXCOE_ICMPV6				0x80
 
-	#define AX_RXCOE_DEF_CSUM			(AX_RXCOE_IP	| AX_RXCOE_TCP  	| \
-										 AX_RXCOE_UDP	| AX_RXCOE_ICMPV6 	| \
-										 AX_RXCOE_TCPV6	| AX_RXCOE_UDPV6)
-
 #define AX_TXCOE_CTL					0x35
 	#define AX_TXCOE_IP					0x01
 	#define AX_TXCOE_TCP				0x02
@@ -247,8 +244,7 @@ typedef int (*usb_write_function)(struct ax_device *axdev, u8 cmd, u16 value,
 	#define AX_TXCOE_TCPV6				0x20
 	#define AX_TXCOE_UDPV6				0x40
 	#define AX_TXCOE_ICMPV6				0x80
-	#define AX_TXCOE_DEF_CSUM			(AX_TXCOE_TCP  	| AX_TXCOE_UDP | \
-										 AX_TXCOE_TCPV6 | AX_TXCOE_UDPV6)
+
 #define AX_PAUSE_WATERLVL_LOW			0x54
 #define AX_PAUSE_WATERLVL_HIGH			0x55
 #define AX_RX_FREE_BUF_LOW				0x57
@@ -509,7 +505,7 @@ struct ax_device {
 	u32 						msg_enable;
 	u32							tx_qlen;
 	u32 						coalesce;
-	u16						medium_mode;
+	u16							medium_mode;
 	u32 						max_mtu;
 	u16 						speed;
 	u8 							*intr_buff;
@@ -521,7 +517,13 @@ struct ax_device {
 	u16 						rx_max;
 	u64 						tx_buf;
 	u64 						rx_buf;
+	u64 						rx_buf_max;
 	u32 						tx_casecade_size;
+	u32 						tx_aggr_max_frames;
+	u32 						rx_copybreak;
+	u32 						tx_copybreak;
+	u8 						rx_frames;
+	bool 						ephy_edpd;
 	u32 						gso_max_size;
 	u8 							fw_version[4];
 	u32							ephy_fw_version;
@@ -643,6 +645,10 @@ struct ax_device {
 	u64				rx_hw_drop_flags;
 	u64				rx_hw_drop_drops;
 	u64				rx_hw_drop_passed;
+	u64				rx_free_buf_low_current;
+	u64				rx_free_buf_low_min;
+	u64				rx_sram_low_events;
+	u64				rx_urb_near_full;
 	u64				rx_skb_alloc_failures;
 	u64				rx_queue_overflow_packets;
 	u64				rx_queue_overflow_bytes;
@@ -752,8 +758,7 @@ struct driver_info {
 	void	(*unbind)(struct ax_device *axdev);
 	int		(*hw_init)(struct ax_device *axdev, int no_pm);
 	int		(*stop)(struct ax_device *axdev);
-	void	(*rx_fixup)(struct ax_device *axdev, struct rx_desc *desc,
-			    int *work_done, int budget);
+	void	(*rx_fixup)(struct ax_device *axdev, struct rx_desc *desc, int *work_done, int budget);
 	int		(*tx_fixup)(struct ax_device *axdev, struct tx_desc *desc);
 	int		(*link_reset)(struct ax_device *axdev);
 	int		(*link_setting)(struct ax_device *axdev);
@@ -850,6 +855,10 @@ int ax_get_mac_pass(struct ax_device *axdev, u8 *mac);
 u8 ax_get_water_level_high_val(unsigned int mtu);
 int ax_check_ether_addr(struct ax_device *axdev, struct sockaddr *p);
 void ax_set_tx_qlen(struct ax_device *dev);
+int ax_alloc_buffer(struct ax_device *axdev);
+void ax_free_buffer(struct ax_device *axdev);
+int ax_open(struct net_device *netdev);
+int ax_close(struct net_device *netdev);
 void ax_stats_record_latency(struct ax_device *axdev,
 			     enum ax_stats_latency_id id, u64 elapsed_ns);
 void ax_stats_record_gro_result(struct ax_device *axdev, int result);

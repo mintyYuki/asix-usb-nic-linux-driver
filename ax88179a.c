@@ -237,7 +237,10 @@ static int ax88179a_get_coalesce(struct net_device *netdev,
 	struct ax_device *axdev = netdev_priv(netdev);
 
 	coalesce->rx_coalesce_usecs = axdev->coalesce;
+	coalesce->rx_max_coalesced_frames = axdev->rx_frames;
 	coalesce->use_adaptive_rx_coalesce = axdev->adaptive_rx;
+	kernel_coal->tx_aggr_max_bytes = axdev->tx_casecade_size;
+	kernel_coal->tx_aggr_max_frames = axdev->tx_aggr_max_frames;
 
 	return 0;
 }
@@ -252,7 +255,8 @@ static u32 ax88179a_coalesce_speed_multiple(struct ax_device *axdev)
 	case ETHER_LINK_1000:
 	default:
 		return 1;
-	};
+        };
+    // HMM..
 }
 
 static u64 ax88179a_usec_to_bin_timer(struct ax_device *axdev, u32 usecs)
@@ -271,7 +275,30 @@ static int ax88179a_set_coalesce(struct net_device *netdev,
 	u64 timer_ticks;
 	u16 timer;
 	u32 usecs = coalesce->rx_coalesce_usecs;
+	u32 min_tx_bytes = max_t(u32, 2048,
+		round_up(netdev->mtu + ETH_HLEN + VLAN_HLEN + AX88179A_TX_HEADER_SIZE,
+			 axdev->tx_align_len));
+	u32 max_tx_bytes = axdev->tx_buf - (1 * KB_SIZE);
 	int ret;
+
+	if (coalesce->rx_max_coalesced_frames &&
+	    (coalesce->rx_max_coalesced_frames < 8 ||
+	     coalesce->rx_max_coalesced_frames > 255)) {
+		netdev_err(netdev, "rx-frames %u outside [8, 255]\n",
+			   coalesce->rx_max_coalesced_frames);
+		return -ERANGE;
+	}
+
+	if (kernel_coal->tx_aggr_max_bytes &&
+	    (kernel_coal->tx_aggr_max_bytes < min_tx_bytes ||
+	     kernel_coal->tx_aggr_max_bytes > max_tx_bytes)) {
+		netdev_err(netdev, "tx-aggr-max-bytes %u outside [%u, %u]\n",
+			   kernel_coal->tx_aggr_max_bytes, min_tx_bytes, max_tx_bytes);
+		return -ERANGE;
+	}
+
+	if (kernel_coal->tx_aggr_max_frames > 256)
+		return -ERANGE;
 
 	ret = usb_autopm_get_interface(axdev->intf);
 	if (ret < 0) {
@@ -320,9 +347,195 @@ static int ax88179a_set_coalesce(struct net_device *netdev,
 				 msecs_to_jiffies(1000));
 	}
 
+	if (coalesce->rx_max_coalesced_frames &&
+	    coalesce->rx_max_coalesced_frames != axdev->rx_frames) {
+		u8 reg8 = coalesce->rx_max_coalesced_frames;
+
+		ret = ax_write_cmd(axdev, AX_ACCESS_MAC,
+				   AX88179A_MAC_RX_DATA_CDC_CNT, 1, 1, &reg8);
+		if (ret < 0) {
+			usb_autopm_put_interface(axdev->intf);
+			return ret;
+		}
+		axdev->rx_frames = reg8;
+	}
+
+	if (kernel_coal->tx_aggr_max_bytes &&
+	    kernel_coal->tx_aggr_max_bytes != axdev->tx_casecade_size) {
+		axdev->tx_casecade_size = kernel_coal->tx_aggr_max_bytes;
+		axdev->gso_max_size = axdev->tx_casecade_size - AX88179A_TX_HEADER_SIZE;
+		netif_set_tso_max_size(netdev, axdev->gso_max_size);
+	}
+
+	axdev->tx_aggr_max_frames = kernel_coal->tx_aggr_max_frames;
+
 	usb_autopm_put_interface(axdev->intf);
 
 	return 0;
+}
+
+static int ax88179a_get_tunable(struct net_device *netdev,
+				const struct ethtool_tunable *tuna, void *data)
+{
+	struct ax_device *axdev = netdev_priv(netdev);
+
+	switch (tuna->id) {
+	case ETHTOOL_RX_COPYBREAK:
+		*(u32 *)data = axdev->rx_copybreak;
+		return 0;
+	case ETHTOOL_TX_COPYBREAK:
+		*(u32 *)data = axdev->tx_copybreak;
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int ax88179a_set_tunable(struct net_device *netdev,
+				const struct ethtool_tunable *tuna,
+				const void *data)
+{
+	struct ax_device *axdev = netdev_priv(netdev);
+	u32 val = *(const u32 *)data;
+
+	switch (tuna->id) {
+	case ETHTOOL_RX_COPYBREAK:
+		if (val > 65535)
+			return -ERANGE;
+		axdev->rx_copybreak = val;
+		return 0;
+	case ETHTOOL_TX_COPYBREAK:
+		if (val > axdev->tx_casecade_size)
+			return -ERANGE;
+		axdev->tx_copybreak = val;
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static void ax88179a_get_ringparam(struct net_device *netdev,
+				   struct ethtool_ringparam *ring,
+				   struct kernel_ethtool_ringparam *kernel_ring,
+				   struct netlink_ext_ack *extack)
+{
+	struct ax_device *axdev = netdev_priv(netdev);
+
+	ring->rx_max_pending = 32;
+	ring->tx_max_pending = 32;
+	ring->rx_pending = axdev->rx_max;
+	ring->tx_pending = axdev->tx_max;
+	kernel_ring->rx_buf_len = axdev->rx_buf;
+}
+
+static int ax88179a_set_bulkin_setting(struct ax_device *axdev);
+
+static int ax88179a_set_ringparam(struct net_device *netdev,
+				  struct ethtool_ringparam *ring,
+				  struct kernel_ethtool_ringparam *kernel_ring,
+				  struct netlink_ext_ack *extack)
+{
+	struct ax_device *axdev = netdev_priv(netdev);
+	u32 new_rx_buf = kernel_ring->rx_buf_len ? kernel_ring->rx_buf_len : axdev->rx_buf;
+	bool was_running = netif_running(netdev);
+	u16 old_rx = axdev->rx_max;
+	u16 old_tx = axdev->tx_max;
+	u64 old_rx_buf = axdev->rx_buf;
+	int ret = 0;
+
+	if (ring->rx_mini_pending || ring->rx_jumbo_pending)
+		return -EINVAL;
+
+	if (ring->rx_pending < 1 || ring->rx_pending > 32 ||
+	    ring->tx_pending < 1 || ring->tx_pending > 32)
+		return -EINVAL;
+
+	u32 min_rx_buf = round_up(netdev->mtu + ETH_HLEN + VLAN_HLEN + AX88179A_RX_HEADER_SIZE + 16, 1024);
+	u32 max_rx_buf = max_t(u32, 65536, axdev->rx_buf_max);
+	if (new_rx_buf < max_t(u32, 2048, min_rx_buf) || new_rx_buf > max_rx_buf || (new_rx_buf % 1024))
+		return -EINVAL;
+
+	if (ring->rx_pending == old_rx &&
+	    ring->tx_pending == old_tx &&
+	    new_rx_buf == old_rx_buf)
+		return 0;
+
+	if (was_running)
+		ax_close(netdev);
+
+	ax_free_buffer(axdev);
+	axdev->rx_max = ring->rx_pending;
+	axdev->tx_max = ring->tx_pending;
+	axdev->rx_buf = new_rx_buf;
+
+	ret = ax_alloc_buffer(axdev);
+	if (ret < 0) {
+		axdev->rx_max = old_rx;
+		axdev->tx_max = old_tx;
+		axdev->rx_buf = old_rx_buf;
+		ax_alloc_buffer(axdev);
+		if (was_running)
+			ax_open(netdev);
+		return ret;
+	}
+
+	if (was_running) {
+		ret = ax_open(netdev);
+		if (!ret && new_rx_buf != old_rx_buf)
+			ax88179a_set_bulkin_setting(axdev);
+	}
+
+	return ret;
+}
+
+static int ax88179a_get_phy_tunable(struct net_device *netdev,
+				    const struct ethtool_tunable *tuna,
+				    void *data)
+{
+	struct ax_device *axdev = netdev_priv(netdev);
+
+	switch (tuna->id) {
+	case ETHTOOL_PHY_EDPD:
+		*(u16 *)data = axdev->ephy_edpd ?
+			ETHTOOL_PHY_EDPD_DFLT_TX_MSECS :
+			ETHTOOL_PHY_EDPD_DISABLE;
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
+static int ax88179a_set_phy_tunable(struct net_device *netdev,
+				    const struct ethtool_tunable *tuna,
+				    const void *data)
+{
+	struct ax_device *axdev = netdev_priv(netdev);
+	u16 val;
+	int ret;
+
+	switch (tuna->id) {
+	case ETHTOOL_PHY_EDPD:
+		val = *(const u16 *)data;
+		if (val == ETHTOOL_PHY_EDPD_DISABLE) {
+			ret = ax_write_cmd(axdev, AX88179A_WAKEUP_SETTING,
+					   0, 0, 0, NULL);
+			if (ret < 0)
+				return ret;
+			axdev->ephy_edpd = false;
+			return 0;
+		}
+		if (val == ETHTOOL_PHY_EDPD_DFLT_TX_MSECS) {
+			ret = ax_write_cmd(axdev, AX88179A_WAKEUP_SETTING,
+					   0, EPHY_LOW_POWER_EN, 0, NULL);
+			if (ret < 0)
+				return ret;
+			axdev->ephy_edpd = true;
+			return 0;
+		}
+		return -EOPNOTSUPP;
+	default:
+		return -EOPNOTSUPP;
+	}
 }
 
 static void ax88179a_adaptive_rx_work(struct work_struct *work)
@@ -379,6 +592,24 @@ static void ax88179a_adaptive_rx_work(struct work_struct *work)
 					 axdev->tx_pps_current);
 		axdev->tx_mbps_max = max(axdev->tx_mbps_max,
 					  axdev->tx_mbps_current);
+	}
+
+	if (netif_carrier_ok(netdev) && axdev->rx_pps_current >= 2000) {
+		u16 free_buf = 0;
+		ret = usb_autopm_get_interface(axdev->intf);
+		if (ret >= 0) {
+			ret = ax_read_cmd(axdev, AX_ACCESS_MAC, AX_RX_FREE_BUF_LOW, 2, 2, &free_buf, 0);
+			usb_autopm_put_interface(axdev->intf);
+			if (ret >= 0) {
+				axdev->rx_free_buf_low_current = free_buf;
+				if (free_buf < axdev->rx_free_buf_low_min)
+					axdev->rx_free_buf_low_min = free_buf;
+				if (free_buf < 0x0200) {
+					axdev->rx_sram_low_events++;
+					ax_netdev_warn_ratelimited(netdev, "RX SRAM low: free_buf=0x%04x pps=%llu mbps=%llu coalesce=%u us\n", free_buf, axdev->rx_pps_current, axdev->rx_mbps_current, axdev->coalesce);
+				}
+			}
+		}
 	}
 
 	if (!axdev->adaptive_rx || !netif_carrier_ok(netdev))
@@ -573,7 +804,11 @@ reschedule:
 	X("rx_gro_normal", axdev->rx_gro_normal) \
 	X("rx_hw_drop_drops", axdev->rx_hw_drop_drops) \
 	X("rx_hw_drop_flags", axdev->rx_hw_drop_flags) \
+	X("rx_free_buf_low_current", axdev->rx_free_buf_low_current) \
+	X("rx_free_buf_low_min", axdev->rx_free_buf_low_min) \
 	X("rx_hw_drop_passed", axdev->rx_hw_drop_passed) \
+	X("rx_sram_low_events", axdev->rx_sram_low_events) \
+	X("rx_urb_near_full", axdev->rx_urb_near_full) \
 	X("rx_ipalign_bytes", axdev->rx_ipalign_bytes) \
 	X("rx_length_errors", net_stats->rx_length_errors) \
 	X("rx_max_batch_pkts", axdev->rx_max_batch_pkts) \
@@ -864,7 +1099,11 @@ static int ax88179a_set_wol_get_ts_info
 #endif
 
 static const struct ethtool_ops ax88179a_ethtool_ops = {
-	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS | ETHTOOL_COALESCE_USE_ADAPTIVE_RX,
+	.supported_coalesce_params 	= ETHTOOL_COALESCE_RX_USECS |
+					  ETHTOOL_COALESCE_RX_MAX_FRAMES |
+					  ETHTOOL_COALESCE_USE_ADAPTIVE_RX |
+					  ETHTOOL_COALESCE_TX_AGGR,
+	.supported_ring_params		= ETHTOOL_RING_USE_RX_BUF_LEN,
 	.get_drvinfo				= ax_get_drvinfo,
 	.get_link_ksettings 		= ax_get_link_ksettings,
 	.set_link_ksettings 		= ax_set_link_ksettings,
@@ -877,6 +1116,12 @@ static const struct ethtool_ops ax88179a_ethtool_ops = {
 	.set_eee					= ax88179a_set_eee,
 	.get_coalesce				= ax88179a_get_coalesce,
 	.set_coalesce				= ax88179a_set_coalesce,
+	.get_ringparam				= ax88179a_get_ringparam,
+	.set_ringparam				= ax88179a_set_ringparam,
+	.get_tunable				= ax88179a_get_tunable,
+	.set_tunable				= ax88179a_set_tunable,
+	.get_phy_tunable			= ax88179a_get_phy_tunable,
+	.set_phy_tunable			= ax88179a_set_phy_tunable,
 	.get_strings				= ax88179a_get_strings,
 	.get_sset_count 			= ax88179a_get_sset_count,
 	.get_ethtool_stats 			= ax88179a_get_ethtool_stats,
@@ -914,13 +1159,10 @@ __cold int ax88179a_get_fw_version(struct ax_device *axdev)
 }
 
 __cold int ax88179a_signature(struct ax_device *axdev, struct _ax_ioctl_command *info)
-{
-	if (axdev->chip_version >= AX_VERSION_AX88279)
-		strscpy(info->sig, AX88279A_SIGNATURE, sizeof(info->sig));
-	else if (axdev->chip_version == AX_VERSION_AX88179A_772D)
-		strscpy(info->sig, AX88179A_SIGNATURE, sizeof(info->sig));
-
-	return 0;
+{	
+	// maybe simplify
+	strscpy(info->sig, AX88179A_SIGNATURE, sizeof(info->sig));
+    return 0;
 }
 
 __cold int ax88179a_read_version(struct ax_device *axdev,
@@ -1724,6 +1966,13 @@ static __cold int ax88179a_bind(struct ax_device *axdev)
 	axdev->bin_setting.custom = false;
 	axdev->tx_align_len = 8;
 	axdev->coalesce = 0;
+	axdev->rx_buf_max = axdev->rx_buf;
+	axdev->rx_frames = 0x40;
+	axdev->rx_copybreak = 256;
+	axdev->tx_copybreak = 128;
+	axdev->tx_aggr_max_frames = 0;
+	axdev->ephy_edpd = false;
+	axdev->rx_free_buf_low_min = 0x11FF;
 	axdev->adaptive_rx = true;
 	INIT_DELAYED_WORK(&axdev->adaptive_rx_work, ax88179a_adaptive_rx_work);
 
@@ -2034,7 +2283,7 @@ static __cold int ax88179a_get_ether_link(struct ax_device *axdev)
 	return 0;
 }
 
-static __cold int ax88179a_set_bulkin_setting(struct ax_device *axdev)
+static int ax88179a_set_bulkin_setting(struct ax_device *axdev)
 {
 	struct ax_link_info *link_info = &axdev->link_info;
 	struct _ax_buikin_setting *bulkin_data = NULL;
@@ -2151,7 +2400,7 @@ static __cold int ax88179a_link_setting(struct ax_device *axdev)
 		if (ret < 0)
 			return ret;
 
-		reg8[0] = 0x40;
+		reg8[0] = axdev->rx_frames ? axdev->rx_frames : 0x40;
 		ret = ax_write_cmd_nopm(axdev, AX_ACCESS_MAC,
 					AX88179A_MAC_RX_DATA_CDC_CNT,
 					1, 1, reg8);
@@ -2302,6 +2551,9 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 	u64 start_ns = ktime_get_ns();
 	u16 pkt_count = 0;
 
+	if (actual_length >= 61440)
+		axdev->rx_urb_near_full++;
+
 	if (unlikely(actual_length < AX88179A_RX_HEADER_SIZE)) {
 		axdev->rx_bad_footer_short++;
 		stats->rx_length_errors++;
@@ -2313,7 +2565,7 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 
 	rx_hdroffset = rx_header.hdr_off;
 	pkt_count = rx_header.pkt_cnt;
-	if (!pkt_count) {
+	if (unlikely(!pkt_count)) {
 		axdev->rx_bad_header_count_zero++;
 		stats->rx_length_errors++;
 		goto out;
@@ -2378,8 +2630,7 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 		stride = ALIGN(raw_len, 8);
 		if (pkt_len < ETH_ZLEN)
 			axdev->rx_runt_frames++;
-		axdev->rx_max_frame_bytes = max_t(u64, axdev->rx_max_frame_bytes,
-						 pkt_len);
+		axdev->rx_max_frame_bytes = max_t(u64, axdev->rx_max_frame_bytes, pkt_len);
 		axdev->rx_ipalign_bytes += align_pad;
 		axdev->rx_stride_pad_bytes += stride - raw_len;
 
@@ -2391,6 +2642,9 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			}
 		}
 
+		// if for some reason this will start rapidly incrementing
+		// then putting unlikely() is going to harm
+		// so it's not used here
 		if (pkt_hdr.drop) {
 			axdev->rx_hw_drop_flags++;
 			if (!rxall) {
@@ -2406,7 +2660,7 @@ static void ax88179a_rx_fixup(struct ax_device *axdev, struct rx_desc *desc,
 			bool do_zc = false;
 			u32 alloc_len;
 
-			if (pkt_len > 256) {
+			if (pkt_len > max_t(u32, axdev->rx_copybreak, 128)) {
 				axdev->rx_zc_eligible_packets++;
 				if (!desc->page)
 					axdev->rx_zc_fallback_no_page++;
@@ -2532,7 +2786,9 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 	desc->skb_len = 0;
 	sg_init_table(desc->sg, ARRAY_SIZE(desc->sg));
 
-	while (remain >= (ETH_ZLEN + AX88179A_TX_HEADER_SIZE)) {
+	while (remain >= (ETH_ZLEN + AX88179A_TX_HEADER_SIZE) &&
+	       (!axdev->tx_aggr_max_frames ||
+		desc->skb_num < axdev->tx_aggr_max_frames)) {
 		struct sk_buff *skb = __skb_dequeue(&skb_head);
 		struct _179a_tx_pkt_header tx_hdr = { 0 };
 		u64 raw_tx_hdr;
@@ -2555,9 +2811,18 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 		pad_len = padded_pkt_len - (AX88179A_TX_HEADER_SIZE + skb->len);
 
 		if (padded_pkt_len > remain) {
-			axdev->tx_batch_no_room_requeues++;
-			__skb_queue_head(&skb_head, skb);
-			break;
+			if (total_wire_len > 0) {
+				axdev->tx_batch_no_room_requeues++;
+				__skb_queue_head(&skb_head, skb);
+				break;
+			}
+			if (padded_pkt_len <= axdev->tx_buf) {
+				remain = padded_pkt_len;
+			} else {
+				stats->tx_dropped += gso_segs;
+				dev_kfree_skb_any(skb);
+				continue;
+			}
 		}
 
 		{
@@ -2569,7 +2834,7 @@ static int ax_fill_tx_batch(struct ax_device *axdev, struct tx_desc *desc,
 				if (!can_sg)
 					axdev->tx_sg_no_bus_fallbacks++;
 			}
-			if (can_sg) {
+			if (can_sg && skb->len > axdev->tx_copybreak) {
 			m2_head_frag = skb->head_frag && !skb_cloned(skb);
 			if (m2_head_frag || nr_frags > 0 || has_flist) {
 				int needed_sgs = (m2_head_frag ? 2 : 1) + nr_frags + (pad_len ? 1 : 0) + (lin_contig_len ? 1 : 0);

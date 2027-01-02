@@ -19,7 +19,7 @@
 #define ENABLE_PTP_DEBUG            0
 
 #define ENABLE_PTP_125M_CLK         0
-#define ENABLE_PTP_PPS              0
+#define ENABLE_PTP_PPS              1
 
 #define ENABLE_PTP_NORMAL_PKT       0
 
